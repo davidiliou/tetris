@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="description"
+      content="Tetris jouable dans le navigateur : sept pièces, générateur 7-bag, réserve, pièce fantôme et meilleur score."
+    />
+    <meta name="theme-color" content="#07060f" />
+    <title>Tetris</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Outfit:wght@400;500;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #07060f;
+        color: #f5f7ff;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="logo" aria-hidden="true">
+            <span></span>
+            <span class="on i"></span>
+            <span></span>
+            <span class="on j"></span>
+            <span class="on t"></span>
+            <span class="on l"></span>
+          </div>
+          <div>
+            <h1>Tetris</h1>
+            <p>Grille 10×20</p>
+          </div>
+        </div>
+        <div class="best-pill" id="best-pill">
+          <span>Meilleur score</span>
+          <strong id="best">0</strong>
+        </div>
+      </header>
+
+      <div class="layout">
+        <section class="panel hold-panel" aria-label="Réserve">
+          <h2>Réserve <kbd>C</kbd></h2>
+          <div class="mini-frame">
+            <canvas id="hold" width="160" height="110" aria-hidden="true"></canvas>
+          </div>
+        </section>
+
+        <section class="panel stats-panel" aria-label="Score">
+          <div class="stat-grid">
+            <div class="stat">
+              <span>Score</span>
+              <strong id="score">0</strong>
+            </div>
+            <div class="stat">
+              <span>Lignes</span>
+              <strong id="lines">0</strong>
+            </div>
+            <div class="stat">
+              <span>Niveau</span>
+              <strong id="level">1</strong>
+            </div>
+          </div>
+          <div class="level-track" aria-hidden="true"><span id="level-bar"></span></div>
+          <ul class="help">
+            <li><kbd>←</kbd><kbd>→</kbd> Déplacer</li>
+            <li><kbd>↑</kbd> Tourner</li>
+            <li><kbd>↓</kbd> Descente</li>
+            <li><kbd>Espace</kbd> Chute</li>
+            <li><kbd>C</kbd> Réserve</li>
+            <li><kbd>P</kbd> Pause</li>
+          </ul>
+          <button id="pause-button" class="text-button" type="button" disabled>Pause</button>
+        </section>
+
+        <div class="stage" id="stage">
+          <div class="well" id="well">
+            <canvas id="board" width="300" height="600" aria-label="Aire de jeu, 10 colonnes sur 20 lignes"></canvas>
+            <div id="banner" class="banner" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <section class="panel next-panel" aria-label="Prochaines pièces">
+          <h2>Suivant</h2>
+          <div class="mini-frame">
+            <canvas id="next" width="160" height="420" aria-hidden="true"></canvas>
+          </div>
+        </section>
+      </div>
+
+      <div class="touch-controls" id="touch">
+        <button type="button" data-action="left" aria-label="Gauche">
+          <strong>←</strong>
+          <small>Gauche</small>
+        </button>
+        <button type="button" data-action="rotate" aria-label="Tourner">
+          <strong>↻</strong>
+          <small>Tourner</small>
+        </button>
+        <button type="button" data-action="right" aria-label="Droite">
+          <strong>→</strong>
+          <small>Droite</small>
+        </button>
+        <button type="button" data-action="hold" aria-label="Réserve">
+          <strong>C</strong>
+          <small>Réserve</small>
+        </button>
+        <button type="button" data-action="down" aria-label="Descente rapide">
+          <strong>↓</strong>
+          <small>Descente</small>
+        </button>
+        <button type="button" data-action="hard" class="span-2 accent" aria-label="Chute instantanée">
+          <strong>⤓</strong>
+          <small>Chute</small>
+        </button>
+        <button type="button" data-action="pause" aria-label="Pause">
+          <strong>❚❚</strong>
+          <small>Pause</small>
+        </button>
+      </div>
+    </div>
+
+    <div id="overlay" class="overlay">
+      <div class="card">
+        <p class="eyebrow" id="overlay-kicker">Prêt</p>
+        <h2 id="overlay-title">Tetris</h2>
+        <p id="overlay-text">Complète des lignes, monte en niveau et bats ton record.</p>
+        <ul class="overlay-keys" id="overlay-keys">
+          <li><kbd>←</kbd><kbd>→</kbd> déplacer</li>
+          <li><kbd>↑</kbd> tourner</li>
+          <li><kbd>↓</kbd> descendre</li>
+          <li><kbd>Espace</kbd> chute</li>
+          <li><kbd>C</kbd> réserve</li>
+          <li><kbd>P</kbd> pause</li>
+        </ul>
+        <button id="overlay-action" class="primary" type="button">Jouer</button>
+      </div>
+    </div>
+    <p id="live" class="sr-only" aria-live="polite"></p>
+    <noscript>Active JavaScript pour jouer à Tetris.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

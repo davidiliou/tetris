@@ -1,0 +1,160 @@
+import { SevenBag } from './bag';
+import { clearLines, collides, emptyGrid, ghostOf, merge, tryRotate } from './board';
+import { cellsOf } from './pieces';
+import { HARD_DROP_POINTS, SOFT_DROP_POINTS, dropInterval, levelFromLines, pointsForLines } from './scoring';
+import {
+  IDLE_STEP,
+  PREVIEW_COUNT,
+  SPAWN_X,
+  SPAWN_Y,
+  type Grid,
+  type Piece,
+  type PieceId,
+  type Status,
+  type StepResult,
+} from './types';
+
+export class Game {
+  grid: Grid = emptyGrid();
+  current: Piece | null = null;
+  hold: PieceId | null = null;
+  holdLocked = false;
+  score = 0;
+  lines = 0;
+  level = 1;
+  status: Status = 'ready';
+
+  private readonly bag: SevenBag;
+
+  constructor(rng: () => number = Math.random) {
+    this.bag = new SevenBag(rng, PREVIEW_COUNT);
+  }
+
+  get upcoming(): PieceId[] {
+    return this.bag.peek(PREVIEW_COUNT);
+  }
+
+  get dropMs(): number {
+    return dropInterval(this.level);
+  }
+
+  get ghost(): Piece | null {
+    if (!this.current || this.status === 'ready') return null;
+    return ghostOf(this.grid, this.current);
+  }
+
+  start(): void {
+    this.grid = emptyGrid();
+    this.current = null;
+    this.hold = null;
+    this.holdLocked = false;
+    this.score = 0;
+    this.lines = 0;
+    this.level = 1;
+    this.status = 'running';
+    this.spawn();
+  }
+
+  togglePause(): void {
+    if (this.status === 'running') this.status = 'paused';
+    else if (this.status === 'paused') this.status = 'running';
+  }
+
+  move(dx: number): boolean {
+    const piece = this.active();
+    if (!piece || dx === 0) return false;
+    const next = { ...piece, x: piece.x + dx };
+    if (collides(this.grid, next)) return false;
+    this.current = next;
+    return true;
+  }
+
+  rotate(): boolean {
+    const piece = this.active();
+    if (!piece) return false;
+    const next = tryRotate(this.grid, piece);
+    if (!next) return false;
+    this.current = next;
+    return true;
+  }
+
+  tick(): StepResult {
+    const piece = this.active();
+    if (!piece) return IDLE_STEP;
+    const next = { ...piece, y: piece.y + 1 };
+    if (collides(this.grid, next)) return this.lock();
+    this.current = next;
+    return IDLE_STEP;
+  }
+
+  softDrop(): StepResult {
+    const piece = this.active();
+    if (!piece) return IDLE_STEP;
+    const next = { ...piece, y: piece.y + 1 };
+    if (collides(this.grid, next)) return this.lock();
+    this.current = next;
+    this.score += SOFT_DROP_POINTS;
+    return IDLE_STEP;
+  }
+
+  hardDrop(): StepResult {
+    if (!this.active()) return IDLE_STEP;
+    let distance = 0;
+    while (this.current && this.status === 'running') {
+      const next = { ...this.current, y: this.current.y + 1 };
+      if (collides(this.grid, next)) break;
+      this.current = next;
+      distance += 1;
+    }
+    this.score += distance * HARD_DROP_POINTS;
+    return this.lock();
+  }
+
+  holdPiece(): boolean {
+    const piece = this.active();
+    if (!piece || this.holdLocked) return false;
+    const swapped = this.hold;
+    this.hold = piece.id;
+    this.holdLocked = true;
+    this.spawn(swapped ?? undefined, true);
+    return this.status === 'running';
+  }
+
+  private active(): Piece | null {
+    if (this.status !== 'running' || !this.current) return null;
+    return this.current;
+  }
+
+  private spawn(id?: PieceId, fromHold = false): void {
+    const piece: Piece = {
+      id: id ?? this.bag.pull(),
+      rotation: 0,
+      x: SPAWN_X,
+      y: SPAWN_Y,
+    };
+    this.current = piece;
+    if (!fromHold) this.holdLocked = false;
+    if (collides(this.grid, piece)) this.status = 'over';
+  }
+
+  private lock(): StepResult {
+    const piece = this.current;
+    if (!piece || this.status !== 'running') return IDLE_STEP;
+    const topped = cellsOf(piece).some((cell) => cell.y < 0);
+    this.grid = merge(this.grid, piece);
+    if (topped) {
+      this.current = null;
+      this.status = 'over';
+      return { cleared: 0, locked: true };
+    }
+    const cleared = clearLines(this.grid);
+    this.grid = cleared.grid;
+    if (cleared.cleared > 0) {
+      this.score += pointsForLines(cleared.cleared, this.level);
+      this.lines += cleared.cleared;
+      this.level = levelFromLines(this.lines);
+    }
+    this.spawn();
+    return { cleared: cleared.cleared, locked: true };
+  }
+}
