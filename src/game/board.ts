@@ -39,11 +39,21 @@ export function merge(grid: Grid, piece: Piece): Grid {
   return next;
 }
 
-export function clearLines(grid: Grid): { grid: Grid; cleared: number } {
-  const kept = grid.filter((row) => row.some((cell) => cell === null)).map((row) => row.slice());
-  const cleared = grid.length - kept.length;
-  const blanks = Array.from({ length: cleared }, () => Array<Cell>(COLS).fill(null));
-  return { grid: [...blanks, ...kept], cleared };
+export function fullRows(grid: Grid): number[] {
+  const rows: number[] = [];
+  for (let y = 0; y < grid.length; y += 1) {
+    const row = grid[y];
+    if (row?.every((cell) => cell !== null)) rows.push(y);
+  }
+  return rows;
+}
+
+export function clearLines(grid: Grid): { grid: Grid; cleared: number; rows: number[] } {
+  const rows = fullRows(grid);
+  const skip = new Set(rows);
+  const kept = grid.filter((_, y) => !skip.has(y)).map((row) => row.slice());
+  const blanks = Array.from({ length: rows.length }, () => Array<Cell>(COLS).fill(null));
+  return { grid: [...blanks, ...kept], cleared: rows.length, rows };
 }
 
 export function tryRotate(grid: Grid, piece: Piece): Piece | null {

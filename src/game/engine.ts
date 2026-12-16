@@ -14,8 +14,15 @@ import {
   type StepResult,
 } from './types';
 
+export interface ClearSnapshot {
+  rows: number[];
+  grid: Grid;
+}
+
 export class Game {
   grid: Grid = emptyGrid();
+  /** Grille avant la chute des lignes, pour l'animation. */
+  clearSnapshot: ClearSnapshot | null = null;
   current: Piece | null = null;
   hold: PieceId | null = null;
   holdLocked = false;
@@ -45,6 +52,7 @@ export class Game {
 
   start(): void {
     this.grid = emptyGrid();
+    this.clearSnapshot = null;
     this.current = null;
     this.hold = null;
     this.holdLocked = false;
@@ -148,6 +156,10 @@ export class Game {
       return { cleared: 0, locked: true };
     }
     const cleared = clearLines(this.grid);
+    this.clearSnapshot =
+      cleared.cleared > 0
+        ? { rows: cleared.rows, grid: this.grid.map((row) => row.slice()) }
+        : null;
     this.grid = cleared.grid;
     if (cleared.cleared > 0) {
       this.score += pointsForLines(cleared.cleared, this.level);

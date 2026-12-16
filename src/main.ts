@@ -1,8 +1,9 @@
 import './style.css';
 import { Game } from './game/engine';
-import type { StepResult } from './game/types';
+import { lineClearDuration } from './game/lineClear';
+import type { Grid, StepResult } from './game/types';
 import { attachInput } from './input';
-import { drawBoard, drawHold, drawNext } from './ui/draw';
+import { drawBoard, drawHold, drawNext, type LineClearView } from './ui/draw';
 
 const STORAGE_KEY = 'tetris.meilleur-score';
 const LINE_NAMES = ['', 'Simple', 'Double', 'Triple', 'Tetris'];
@@ -46,6 +47,15 @@ let gravityAcc = 0;
 let flash = 0;
 let bannerTimer = 0;
 let lastFrame = performance.now();
+
+interface ClearAnim {
+  rows: number[];
+  grid: Grid;
+  count: number;
+  started: number;
+}
+
+let clearAnim: ClearAnim | null = null;
 
 const scoreEl = must<HTMLElement>('score');
 const linesEl = must<HTMLElement>('lines');
@@ -136,9 +146,35 @@ function hideOverlay(): void {
   delete overlay.dataset.screen;
 }
 
-function paint(): void {
+function clearing(): boolean {
+  return clearAnim !== null;
+}
+
+function clearView(now: number): LineClearView | null {
+  if (!clearAnim) return null;
+  return {
+    grid: clearAnim.grid,
+    rows: clearAnim.rows,
+    elapsed: now - clearAnim.started,
+    count: clearAnim.count,
+    reduced: reducedMotion,
+  };
+}
+
+function settleClear(now: number): void {
+  if (!clearAnim) return;
+  if (now - clearAnim.started < lineClearDuration(reducedMotion).total) return;
+  clearAnim = null;
+  if (game.status === 'over') {
+    const isRecord = game.score > bestAtStart && game.score > 0;
+    input.reset();
+    showOverlay('over', isRecord);
+  }
+}
+
+function paint(now: number): void {
   layoutBoard();
-  drawBoard(board, game, flash);
+  drawBoard(board, game, flash, clearView(now));
   drawHold(holdCanvas, game.hold, game.holdLocked);
   drawNext(nextCanvas, game.upcoming);
 }
@@ -146,7 +182,15 @@ function paint(): void {
 function apply(step: StepResult, before: number): void {
   if (step.locked) {
     gravityAcc = 0;
-    flash = step.cleared > 0 ? 1 : 0.4;
+    flash = step.cleared > 0 ? 0 : 0.4;
+  }
+  if (step.cleared > 0 && game.clearSnapshot) {
+    clearAnim = {
+      rows: game.clearSnapshot.rows.slice(),
+      grid: game.clearSnapshot.grid.map((row) => row.slice()),
+      count: step.cleared,
+      started: performance.now(),
+    };
   }
   if (step.cleared > 0) {
     const gained = game.score - before;
@@ -156,7 +200,7 @@ function apply(step: StepResult, before: number): void {
     live.textContent = `${name}, ${step.cleared} ${noun}. Score ${format(game.score)}.`;
   }
   refresh();
-  if (game.status === 'over') {
+  if (game.status === 'over' && !clearAnim) {
     const isRecord = game.score > bestAtStart && game.score > 0;
     input.reset();
     showOverlay('over', isRecord);
@@ -171,6 +215,7 @@ function run(actionFn: () => StepResult): void {
 function startGame(): void {
   bestAtStart = best;
   game.start();
+  clearAnim = null;
   gravityAcc = 0;
   flash = 0;
   input.reset();
@@ -181,6 +226,7 @@ function startGame(): void {
 }
 
 function togglePause(): void {
+  if (clearing()) return;
   if (game.status !== 'running' && game.status !== 'paused') return;
   game.togglePause();
   input.reset();
@@ -196,6 +242,7 @@ function togglePause(): void {
 }
 
 function confirm(): void {
+  if (clearing()) return;
   if (game.status === 'paused') togglePause();
   else if (game.status === 'ready' || game.status === 'over') startGame();
 }
@@ -223,7 +270,7 @@ const input = attachInput(
     pause: () => togglePause(),
     confirm,
   },
-  () => game.status,
+  () => (clearing() ? 'paused' : game.status),
   touch,
 );
 
@@ -231,18 +278,19 @@ pauseButton.addEventListener('click', () => togglePause());
 action.addEventListener('click', () => confirm());
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && game.status === 'running') togglePause();
+  if (document.hidden && game.status === 'running' && !clearing()) togglePause();
 });
 
 function frame(now: number): void {
   const dt = Math.min(100, now - lastFrame);
   lastFrame = now;
-  if (game.status === 'running') {
+  settleClear(now);
+  if (game.status === 'running' && !clearing()) {
     if (input.softHeld()) gravityAcc = 0;
     else {
       gravityAcc += dt;
       const interval = Math.max(40, game.dropMs);
-      while (gravityAcc >= interval && game.status === 'running') {
+      while (gravityAcc >= interval && game.status === 'running' && !clearing()) {
         gravityAcc -= interval;
         run(() => game.tick());
       }
@@ -250,7 +298,7 @@ function frame(now: number): void {
     input.sample(dt);
   }
   if (flash > 0) flash = Math.max(0, flash - dt / 240);
-  paint();
+  paint(now);
   requestAnimationFrame(frame);
 }
 

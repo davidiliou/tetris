@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SevenBag, mulberry32 } from './bag';
 import { clearLines, collides, emptyGrid, ghostOf, tryRotate } from './board';
 import { Game } from './engine';
+import { clearCellVisibility, lineClearDuration, lineClearPose } from './lineClear';
 import { shapeMask } from './pieces';
 import { DROP_INTERVALS_MS, dropInterval, levelFromLines, pointsForLines } from './scoring';
 import { COLS, ROWS, PIECE_IDS, type Piece, type PieceId, type Rotation } from './types';
@@ -162,6 +163,7 @@ describe('effacement des lignes', () => {
 
     const result = clearLines(grid);
     expect(result.cleared).toBe(2);
+    expect(result.rows).toEqual([17, 19]);
     expect(result.grid).toHaveLength(ROWS);
     expect(result.grid[18]![1]).toBe('T');
     expect(result.grid[19]![0]).toBe('S');
@@ -172,7 +174,74 @@ describe('effacement des lignes', () => {
   it('ignore une ligne incomplète', () => {
     const grid = emptyGrid();
     for (let x = 0; x < COLS - 1; x += 1) grid[19]![x] = 'O';
-    expect(clearLines(grid).cleared).toBe(0);
+    const result = clearLines(grid);
+    expect(result.cleared).toBe(0);
+    expect(result.rows).toEqual([]);
+  });
+});
+
+describe('animation des lignes', () => {
+  it('fait clignoter puis balayer pendant 300 à 400 ms avant la chute', () => {
+    const duration = lineClearDuration();
+    expect(duration.effect).toBeGreaterThanOrEqual(300);
+    expect(duration.effect).toBeLessThanOrEqual(400);
+    expect(duration.total).toBeGreaterThan(duration.effect);
+
+    const start = lineClearPose(0, 1);
+    expect(start).toMatchObject({ phase: 'flash', sweep: 0, fall: 0, tetris: false });
+    expect(start.flash).toBeGreaterThan(0.9);
+
+    const sweep = lineClearPose(250, 1);
+    expect(sweep.phase).toBe('sweep');
+    expect(sweep.sweep).toBeGreaterThan(0.2);
+    expect(sweep.sweep).toBeLessThan(0.9);
+    expect(sweep.fall).toBe(0);
+    expect(clearCellVisibility(0, COLS, sweep)).toBeLessThan(clearCellVisibility(9, COLS, sweep));
+
+    const fall = lineClearPose(duration.effect, 3);
+    expect(fall.phase).toBe('fall');
+    expect(fall.fall).toBe(0);
+    expect(clearCellVisibility(4, COLS, fall)).toBe(0);
+    expect(lineClearPose(duration.total - 1, 1).phase).toBe('fall');
+    expect(lineClearPose(duration.total, 1)).toMatchObject({ phase: 'done', fall: 1 });
+  });
+
+  it('garde un Tetris plus blanc et l’efface depuis le centre', () => {
+    const single = lineClearPose(35, 1);
+    const tetris = lineClearPose(35, 4);
+    expect(single.tetris).toBe(false);
+    expect(tetris.tetris).toBe(true);
+    expect(tetris.phase).toBe('flash');
+    expect(tetris.flash).toBeGreaterThan(single.flash);
+
+    const sweep = lineClearPose(250, 4);
+    expect(sweep.phase).toBe('sweep');
+    expect(clearCellVisibility(0, COLS, sweep)).toBeGreaterThan(clearCellVisibility(4, COLS, sweep));
+    expect(clearCellVisibility(5, COLS, sweep)).toBeLessThan(clearCellVisibility(9, COLS, sweep));
+  });
+
+  it('réduit l’animation à un flash bref', () => {
+    expect(lineClearDuration(true)).toEqual({ effect: 120, total: 120 });
+    expect(lineClearPose(0, 4, true)).toMatchObject({ phase: 'flash', flash: 1, tetris: true });
+    expect(lineClearPose(120, 2, true).phase).toBe('done');
+  });
+
+  it('conserve la grille pleine le temps que les lignes disparaissent', () => {
+    const game = started();
+    game.grid = emptyGrid();
+    for (const y of [16, 17, 18, 19]) fillRow(game, y, [5]);
+    game.grid[15]![2] = 'S';
+    game.current = { id: 'I', rotation: 1, x: 3, y: 0 };
+
+    const step = game.hardDrop();
+    expect(step).toEqual({ cleared: 4, locked: true });
+    expect(game.score).toBe(16 * 2 + 800);
+    expect(game.clearSnapshot?.rows).toEqual([16, 17, 18, 19]);
+    expect(game.clearSnapshot?.grid[19]?.every((cell) => cell !== null)).toBe(true);
+    expect(game.clearSnapshot?.grid[15]?.[2]).toBe('S');
+    expect(game.grid[19]![2]).toBe('S');
+    expect(game.grid[18]!.every((cell) => cell === null)).toBe(true);
+    expect(game.current?.y).toBe(0);
   });
 });
 
