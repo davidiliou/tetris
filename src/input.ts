@@ -78,6 +78,18 @@ export function attachInput(
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target;
+    if (target instanceof HTMLElement && target.closest('#home, #overlay-home')) {
+      const input = target instanceof HTMLInputElement ? target : null;
+      const nativeField = input?.type === 'checkbox' || input?.type === 'radio';
+      if (nativeField && (event.code === 'Space' || event.code.startsWith('Arrow'))) return;
+      if (target.closest('button')) return;
+      if ((event.code === 'Enter' || event.code === 'Space') && getStatus() !== 'running') {
+        event.preventDefault();
+        handlers.confirm();
+      }
+      return;
+    }
     const swallow = ['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Space'].includes(event.code);
     if (swallow) event.preventDefault();
     if (event.repeat) return;

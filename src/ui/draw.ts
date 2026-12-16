@@ -1,6 +1,7 @@
 import type { Game } from '../game/engine';
 import { clearCellVisibility, lineClearPose } from '../game/lineClear';
-import { COLORS, SHAPES, cellsOf } from '../game/pieces';
+import { SHAPES, cellsOf } from '../game/pieces';
+import type { Theme } from '../game/themes';
 import { COLS, ROWS, type Grid, type PieceId } from '../game/types';
 
 export interface LineClearView {
@@ -12,7 +13,8 @@ export interface LineClearView {
 }
 
 interface CellFx {
-  white?: number;
+  /** Intensité du flash, de 0 à 1, vers la couleur d’effacement du thème. */
+  hot?: number;
   alpha?: number;
   scale?: number;
   glow?: number;
@@ -74,11 +76,116 @@ function parseColor(input: string): [number, number, number] {
   return [Number(channels?.[0] ?? 0), Number(channels?.[1] ?? 0), Number(channels?.[2] ?? 0)];
 }
 
-function mixWhite(input: string, amount: number): string {
-  if (amount <= 0) return input;
+function mixToward(hex: string, target: string, amount: number): string {
+  if (amount <= 0) return hex;
+  const [red, green, blue] = parseColor(hex);
+  const [toRed, toGreen, toBlue] = parseColor(target);
+  const channel = (from: number, to: number) => Math.round(from + (to - from) * Math.min(1, amount));
+  return `rgb(${channel(red, toRed)}, ${channel(green, toGreen)}, ${channel(blue, toBlue)})`;
+}
+
+function colorAlpha(input: string, alpha: number): string {
   const [red, green, blue] = parseColor(input);
-  const channel = (value: number) => Math.round(value + (255 - value) * Math.min(1, amount));
-  return `rgb(${channel(red)}, ${channel(green)}, ${channel(blue)})`;
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+}
+
+function blockRadius(theme: Theme, edge: number): number {
+  if (theme.style === 'pixel') return Math.min(1.5, edge * 0.08);
+  if (theme.style === 'candy') return edge * 0.42;
+  if (theme.style === 'soft') return edge * 0.34;
+  if (theme.style === 'festive') return edge * 0.22;
+  if (theme.style === 'neon') return edge * 0.16;
+  return edge * 0.22;
+}
+
+function paintBlock(
+  ctx: CanvasRenderingContext2D,
+  px: number,
+  py: number,
+  edge: number,
+  color: string,
+  mode: 'solid' | 'ghost' | 'active',
+  theme: Theme,
+  fx?: CellFx,
+): void {
+  const hot = Math.min(1, fx?.hot ?? 0);
+  const paint = mixToward(color, theme.clear, hot);
+  const radius = blockRadius(theme, edge);
+  ctx.save();
+  roundPath(ctx, px, py, edge, edge, radius);
+
+  if (mode === 'ghost') {
+    if (theme.ghost === 'soft') {
+      ctx.globalAlpha *= 0.32;
+      ctx.fillStyle = color;
+      ctx.fill();
+    } else {
+      ctx.globalAlpha *= theme.ghost === 'glow' ? 0.95 : 0.82;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(1.5, edge * (theme.style === 'pixel' ? 0.14 : 0.08));
+      if (theme.ghost === 'glow') {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = edge * 0.85;
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  const glow = fx?.glow ?? 0;
+  const neon = theme.style === 'neon';
+  if (neon || glow > 0 || (mode === 'active' && theme.style !== 'pixel')) {
+    ctx.shadowColor = glow > 0 ? theme.clear : color;
+    ctx.shadowBlur = edge * (neon ? 0.75 : glow > 0 ? 0.35 + glow * 0.55 : 0.4);
+  }
+
+  if (theme.style === 'pixel' || hot > 0.72) {
+    ctx.fillStyle = paint;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = theme.style === 'pixel' && hot < 0.45 ? shade(color, -60) : colorAlpha(theme.clear, 0.55);
+    ctx.lineWidth = theme.style === 'pixel' ? Math.max(1, edge * 0.1) : 1;
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  const top = theme.style === 'soft' ? shade(color, 28) : shade(color, neon ? -10 : 55);
+  const bottom = theme.style === 'soft' ? shade(color, -12) : shade(color, neon ? -45 : -35);
+  const gradient = ctx.createLinearGradient(px, py, px + edge, py + edge);
+  gradient.addColorStop(0, top);
+  gradient.addColorStop(neon ? 0.2 : 0.42, paint);
+  gradient.addColorStop(1, bottom);
+  ctx.fillStyle = gradient;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  if (neon) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1.5, edge * 0.1);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = theme.style === 'soft' ? 'rgba(255,255,255,0.28)' : 'rgba(0, 0, 0, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  if (theme.style === 'festive') {
+    ctx.save();
+    roundPath(ctx, px, py, edge, edge, radius);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(255,255,255,0.42)';
+    ctx.fillRect(px, py, edge, edge * 0.28);
+    ctx.restore();
+  } else if (theme.style !== 'neon') {
+    const highlight = theme.style === 'candy' ? 0.55 : 0.38;
+    const cap = theme.style === 'candy' ? 0.34 : 0.2;
+    roundPath(ctx, px + edge * 0.16, py + edge * 0.1, edge * (theme.style === 'candy' ? 0.52 : 0.4), edge * cap, radius * 0.5);
+    ctx.fillStyle = `rgba(255, 255, 255, ${highlight})`;
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 function drawCell(
@@ -88,18 +195,13 @@ function drawCell(
   size: number,
   color: string,
   mode: 'solid' | 'ghost' | 'active',
+  theme: Theme,
   fx?: CellFx,
 ): void {
-  const inset = Math.max(1, size * 0.08);
-  const radius = size * 0.2;
+  const inset = Math.max(1, size * (theme.style === 'pixel' ? 0.06 : 0.08));
   const px = x * size + inset;
   const py = y * size + inset;
   const edge = size - inset * 2;
-  const white = fx?.white ?? 0;
-  const paint = mixWhite(color, white);
-  const top = white > 0.72 ? paint : mixWhite(shade(color, 55), white);
-  const bottom = white > 0.72 ? paint : mixWhite(shade(color, -35), white);
-
   ctx.save();
   if (fx?.alpha !== undefined) ctx.globalAlpha = fx.alpha;
   if (fx?.scale && fx.scale !== 1) {
@@ -109,37 +211,7 @@ function drawCell(
     ctx.scale(fx.scale, fx.scale);
     ctx.translate(-cx, -cy);
   }
-  roundPath(ctx, px, py, edge, edge, radius);
-
-  if (mode === 'ghost') {
-    ctx.globalAlpha *= 0.8;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = Math.max(1.5, size * 0.065);
-    ctx.stroke();
-    ctx.restore();
-    return;
-  }
-
-  const glow = fx?.glow ?? 0;
-  if (mode === 'active' || glow > 0) {
-    ctx.shadowColor = glow > 0 ? 'rgba(255, 255, 255, 0.95)' : color;
-    ctx.shadowBlur = size * (glow > 0 ? 0.35 + glow * 0.7 : 0.55);
-  }
-  const gradient = ctx.createLinearGradient(px, py, px + edge, py + edge);
-  gradient.addColorStop(0, top);
-  gradient.addColorStop(0.42, paint);
-  gradient.addColorStop(1, bottom);
-  ctx.fillStyle = gradient;
-  ctx.fill();
-  ctx.shadowBlur = 0;
-  ctx.strokeStyle = white > 0.55 ? 'rgba(255, 255, 255, 0.45)' : 'rgba(0, 0, 0, 0.28)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  if (white < 0.8) {
-    roundPath(ctx, px + edge * 0.14, py + edge * 0.1, edge * 0.42, edge * 0.2, radius * 0.5);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
-    ctx.fill();
-  }
+  paintBlock(ctx, px, py, edge, color, mode, theme, fx);
   ctx.restore();
 }
 
@@ -149,10 +221,11 @@ function drawBlocks(
   cell: number,
   color: string,
   mode: 'solid' | 'ghost' | 'active',
+  theme: Theme,
 ): void {
   for (const block of cells) {
     if (block.x < 0 || block.x >= COLS || block.y < 0 || block.y >= ROWS) continue;
-    drawCell(ctx, block.x, block.y, cell, color, mode);
+    drawCell(ctx, block.x, block.y, cell, color, mode, theme);
   }
 }
 
@@ -172,11 +245,12 @@ function paintClearWash(
   cell: number,
   width: number,
   pose: ReturnType<typeof lineClearPose>,
+  flashColor: string,
 ): void {
   if (pose.phase !== 'flash' && pose.phase !== 'sweep') return;
   const alpha = pose.phase === 'flash' ? (pose.tetris ? 0.62 : 0.42) * pose.flash : (pose.tetris ? 0.34 : 0.2) * pose.flash;
   if (alpha <= 0.01) return;
-  ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+  ctx.fillStyle = colorAlpha(flashColor, alpha);
   for (const y of rows) {
     if (pose.phase === 'flash') {
       ctx.fillRect(0, y * cell, width, cell);
@@ -199,7 +273,8 @@ export function drawBoard(
   canvas: HTMLCanvasElement,
   game: Game,
   flash: number,
-  clear: LineClearView | null = null,
+  clear: LineClearView | null,
+  theme: Theme,
 ): void {
   const ctx = prepare(canvas);
   if (!ctx) return;
@@ -211,17 +286,17 @@ export function drawBoard(
   const grid = animating && clear ? clear.grid : game.grid;
 
   const background = ctx.createLinearGradient(0, 0, 0, height);
-  background.addColorStop(0, '#12182e');
-  background.addColorStop(1, '#080b16');
+  background.addColorStop(0, theme.background[0]);
+  background.addColorStop(1, theme.background[1]);
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, width, height);
 
-  const inset = Math.max(1, cell * 0.1);
-  const radius = cell * 0.18;
+  const inset = Math.max(1, cell * (theme.style === 'pixel' ? 0.08 : 0.1));
+  const radius = theme.style === 'pixel' ? 1 : cell * 0.18;
   for (let y = 0; y < ROWS; y += 1) {
     for (let x = 0; x < COLS; x += 1) {
       roundPath(ctx, x * cell + inset, y * cell + inset, cell - inset * 2, cell - inset * 2, radius);
-      ctx.fillStyle = (x + y) % 2 === 0 ? 'rgba(255,255,255,0.028)' : 'rgba(255,255,255,0.045)';
+      ctx.fillStyle = (x + y) % 2 === 0 ? theme.grid[0] : theme.grid[1];
       ctx.fill();
     }
   }
@@ -232,7 +307,7 @@ export function drawBoard(
     ctx.translate(kick, 0);
   }
 
-  if (animating && clear && pose) paintClearWash(ctx, clear.rows, cell, width, pose);
+  if (animating && clear && pose) paintClearWash(ctx, clear.rows, cell, width, pose, theme.clear);
 
   const clearing = animating && clear ? new Set(clear.rows) : null;
   const drops = animating && clear && pose?.phase === 'fall' ? dropByRow(clear.rows) : null;
@@ -249,23 +324,23 @@ export function drawBoard(
       if (isClearing && pose?.phase === 'sweep') {
         const visibility = clearCellVisibility(x, COLS, pose);
         if (visibility <= 0.02) continue;
-        drawCell(ctx, x, drawY, cell, COLORS[id], 'solid', {
-          white: Math.min(1, pose.flash + (1 - visibility) * 0.85),
+        drawCell(ctx, x, drawY, cell, theme.colors[id], 'solid', theme, {
+          hot: Math.min(1, pose.flash + (1 - visibility) * 0.85),
           alpha: visibility,
-          scale: pose.tetris ? 1 + (1 - visibility) * 0.2 : 1,
+          scale: pose.tetris ? 1 + (1 - visibility) * 0.12 : 1,
           glow: pose.tetris ? 0.8 : 0.35,
         });
         continue;
       }
       if (isClearing && pose?.phase === 'flash') {
-        drawCell(ctx, x, drawY, cell, COLORS[id], 'solid', {
-          white: pose.flash,
-          scale: 1 + pose.flash * (pose.tetris ? 0.08 : 0.03),
+        drawCell(ctx, x, drawY, cell, theme.colors[id], 'solid', theme, {
+          hot: pose.flash,
+          scale: 1 + pose.flash * (pose.tetris ? 0.06 : 0.02),
           glow: pose.tetris ? pose.flash : pose.flash * 0.4,
         });
         continue;
       }
-      drawCell(ctx, x, drawY, cell, COLORS[id], 'solid');
+      drawCell(ctx, x, drawY, cell, theme.colors[id], 'solid', theme);
     }
   }
 
@@ -273,10 +348,11 @@ export function drawBoard(
     const top = Math.min(...clear.rows) * cell;
     const bottom = (Math.max(...clear.rows) + 1) * cell;
     const strength = Math.max(pose.flash, 1 - pose.sweep);
-    ctx.strokeStyle = `rgba(255, 255, 255, ${0.9 * strength})`;
-    ctx.lineWidth = Math.max(2, cell * 0.09);
-    ctx.strokeRect(cell * 0.06, top + cell * 0.04, width - cell * 0.12, bottom - top - cell * 0.08);
-    ctx.fillStyle = `rgba(255, 255, 255, ${0.14 * pose.flash})`;
+    const pad = Math.max(3, cell * 0.16);
+    ctx.strokeStyle = colorAlpha(theme.clear, 0.9 * strength);
+    ctx.lineWidth = Math.max(2, cell * 0.08);
+    ctx.strokeRect(pad, top + pad * 0.35, width - pad * 2, Math.max(0, bottom - top - pad));
+    ctx.fillStyle = colorAlpha(theme.clear, 0.14 * pose.flash);
     ctx.fillRect(0, 0, width, height);
   }
   ctx.restore();
@@ -284,13 +360,13 @@ export function drawBoard(
   if (!animating && game.current && game.status !== 'ready') {
     const ghost = game.ghost;
     if (ghost && ghost.y !== game.current.y) {
-      drawBlocks(ctx, cellsOf(ghost), cell, COLORS[game.current.id], 'ghost');
+      drawBlocks(ctx, cellsOf(ghost), cell, theme.colors[game.current.id], 'ghost', theme);
     }
-    drawBlocks(ctx, cellsOf(game.current), cell, COLORS[game.current.id], 'active');
+    drawBlocks(ctx, cellsOf(game.current), cell, theme.colors[game.current.id], 'active', theme);
   }
 
   if (!animating && flash > 0) {
-    ctx.fillStyle = `rgba(255, 255, 255, ${0.22 * flash})`;
+    ctx.fillStyle = colorAlpha(theme.clear, 0.22 * flash);
     ctx.fillRect(0, 0, width, height);
   }
 }
@@ -307,6 +383,7 @@ function drawCenteredPiece(
   slotW: number,
   slotH: number,
   alpha: number,
+  theme: Theme,
 ): void {
   const cells = pieceCells(id);
   let minX = Infinity;
@@ -328,21 +405,34 @@ function drawCenteredPiece(
   ctx.save();
   ctx.globalAlpha = alpha;
   for (const block of cells) {
-    const inset = Math.max(1, cell * 0.08);
+    const inset = Math.max(1, cell * (theme.style === 'pixel' ? 0.06 : 0.08));
     const edge = cell - inset * 2;
-    const px = offsetX + block.x * cell + inset;
-    const py = offsetY + block.y * cell + inset;
-    roundPath(ctx, px, py, edge, edge, cell * 0.2);
-    const gradient = ctx.createLinearGradient(px, py, px + edge, py + edge);
-    gradient.addColorStop(0, shade(COLORS[id], 50));
-    gradient.addColorStop(1, COLORS[id]);
-    ctx.fillStyle = gradient;
-    ctx.fill();
+    paintBlock(ctx, offsetX + block.x * cell + inset, offsetY + block.y * cell + inset, edge, theme.colors[id], 'solid', theme);
   }
   ctx.restore();
 }
 
-export function drawHold(canvas: HTMLCanvasElement, id: PieceId | null, dimmed: boolean): void {
+const PREVIEW_IDS: PieceId[] = ['T', 'O', 'L', 'I'];
+
+export function drawThemePreview(canvas: HTMLCanvasElement, theme: Theme): void {
+  const ctx = prepare(canvas);
+  if (!ctx) return;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  ctx.clearRect(0, 0, width, height);
+  roundPath(ctx, 0, 0, width, height, 12);
+  const background = ctx.createLinearGradient(0, 0, 0, height);
+  background.addColorStop(0, theme.background[0]);
+  background.addColorStop(1, theme.background[1]);
+  ctx.fillStyle = background;
+  ctx.fill();
+  const slotW = width / PREVIEW_IDS.length;
+  PREVIEW_IDS.forEach((id, index) => {
+    drawCenteredPiece(ctx, id, index * slotW, 0, slotW, height, 1, theme);
+  });
+}
+
+export function drawHold(canvas: HTMLCanvasElement, id: PieceId | null, dimmed: boolean, theme: Theme): void {
   const ctx = prepare(canvas);
   if (!ctx) return;
   const width = canvas.clientWidth;
@@ -360,10 +450,10 @@ export function drawHold(canvas: HTMLCanvasElement, id: PieceId | null, dimmed: 
     ctx.setLineDash([]);
     return;
   }
-  drawCenteredPiece(ctx, id, 0, 0, width, height, dimmed ? 0.35 : 1);
+  drawCenteredPiece(ctx, id, 0, 0, width, height, dimmed ? 0.35 : 1, theme);
 }
 
-export function drawNext(canvas: HTMLCanvasElement, ids: PieceId[]): void {
+export function drawNext(canvas: HTMLCanvasElement, ids: PieceId[], theme: Theme): void {
   const ctx = prepare(canvas);
   if (!ctx) return;
   const width = canvas.clientWidth;
@@ -378,7 +468,7 @@ export function drawNext(canvas: HTMLCanvasElement, ids: PieceId[]): void {
         ctx.fillStyle = 'rgba(255,255,255,0.06)';
         ctx.fillRect(index * slotW, 8, 1, height - 16);
       }
-      drawCenteredPiece(ctx, id, index * slotW, 0, slotW, height, 1);
+      drawCenteredPiece(ctx, id, index * slotW, 0, slotW, height, 1, theme);
     });
     return;
   }
@@ -388,6 +478,6 @@ export function drawNext(canvas: HTMLCanvasElement, ids: PieceId[]): void {
       ctx.fillStyle = 'rgba(255,255,255,0.06)';
       ctx.fillRect(10, index * slotH, width - 20, 1);
     }
-    drawCenteredPiece(ctx, id, 0, index * slotH, width, slotH, 1);
+    drawCenteredPiece(ctx, id, 0, index * slotH, width, slotH, 1, theme);
   });
 }

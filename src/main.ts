@@ -1,11 +1,24 @@
 import './style.css';
 import { Game } from './game/engine';
 import { lineClearDuration } from './game/lineClear';
-import type { Grid, StepResult } from './game/types';
+import {
+  THEME_FADE_MS,
+  THEMES,
+  blendTheme,
+  parseRandomThemes,
+  parseThemeId,
+  themeAfterClear,
+  themeById,
+  type Theme,
+  type ThemeId,
+} from './game/themes';
+import { PIECE_IDS, type Grid, type StepResult } from './game/types';
 import { attachInput } from './input';
-import { drawBoard, drawHold, drawNext, type LineClearView } from './ui/draw';
+import { drawBoard, drawHold, drawNext, drawThemePreview, type LineClearView } from './ui/draw';
 
 const STORAGE_KEY = 'tetris.meilleur-score';
+const THEME_KEY = 'tetris.theme';
+const RANDOM_KEY = 'tetris.theme-aleatoire';
 const LINE_NAMES = ['', 'Simple', 'Double', 'Triple', 'Tetris'];
 
 function must<T extends HTMLElement>(id: string): T {
@@ -40,7 +53,42 @@ function quantity(count: number, one: string, many: string): string {
   return `${format(count)} ${count === 1 ? one : many}`;
 }
 
+function loadStoredTheme(): ThemeId {
+  try {
+    return parseThemeId(localStorage.getItem(THEME_KEY));
+  } catch {
+    return 'classique';
+  }
+}
+
+function loadStoredRandom(): boolean {
+  try {
+    return parseRandomThemes(localStorage.getItem(RANDOM_KEY));
+  } catch {
+    return false;
+  }
+}
+
+function saveStoredTheme(id: ThemeId): void {
+  try {
+    localStorage.setItem(THEME_KEY, id);
+  } catch {
+    /* Le thème reste choisi pour cette visite. */
+  }
+}
+
+function saveStoredRandom(enabled: boolean): void {
+  try {
+    localStorage.setItem(RANDOM_KEY, enabled ? '1' : '0');
+  } catch {
+    /* L’option reste active pour cette visite. */
+  }
+}
+
 const game = new Game();
+let selectedThemeId = loadStoredTheme();
+let activeThemeId = selectedThemeId;
+let randomThemes = loadStoredRandom();
 let best = loadBest();
 let bestAtStart = best;
 let gravityAcc = 0;
@@ -56,6 +104,14 @@ interface ClearAnim {
 }
 
 let clearAnim: ClearAnim | null = null;
+
+interface ThemeFade {
+  from: Theme;
+  to: Theme;
+  started: number;
+}
+
+let themeFade: ThemeFade | null = null;
 
 const scoreEl = must<HTMLElement>('score');
 const linesEl = must<HTMLElement>('lines');
@@ -74,7 +130,13 @@ const kicker = must<HTMLElement>('overlay-kicker');
 const title = must<HTMLElement>('overlay-title');
 const text = must<HTMLElement>('overlay-text');
 const action = must<HTMLButtonElement>('overlay-action');
-const keys = must<HTMLElement>('overlay-keys');
+const homeButton = must<HTMLButtonElement>('overlay-home');
+const home = must<HTMLElement>('home');
+const themeGrid = must<HTMLElement>('theme-grid');
+const randomInput = must<HTMLInputElement>('random-theme');
+const homePlay = must<HTMLButtonElement>('home-play');
+const homeBest = must<HTMLElement>('home-best');
+const app = must<HTMLElement>('app');
 const touch = must<HTMLElement>('touch');
 const live = must<HTMLElement>('live');
 const bestPill = must<HTMLElement>('best-pill');
@@ -100,11 +162,88 @@ function refresh(): void {
   linesEl.textContent = format(game.lines);
   levelEl.textContent = String(game.level);
   bestEl.textContent = format(best);
+  homeBest.textContent = best > 0 ? `Meilleur score ${format(best)}` : '';
   levelBar.style.width = `${(game.lines % 10) * 10}%`;
   const playing = game.status === 'running' || game.status === 'paused';
   pauseButton.disabled = !playing;
   pauseButton.textContent = game.status === 'paused' ? 'Reprendre' : 'Pause';
   bestPill.classList.toggle('is-record', best > 0 && game.score === best && game.score > bestAtStart);
+}
+
+function applyChrome(theme: Theme): void {
+  const root = document.documentElement;
+  for (const id of PIECE_IDS) root.style.setProperty(`--c-${id.toLowerCase()}`, theme.colors[id]);
+  root.style.setProperty('--well', theme.background[1]);
+}
+
+function visualTheme(now: number): Theme {
+  if (!themeFade) return themeById(activeThemeId);
+  const amount = (now - themeFade.started) / THEME_FADE_MS;
+  if (amount >= 1) {
+    themeFade = null;
+    return themeById(activeThemeId);
+  }
+  return blendTheme(themeFade.from, themeFade.to, amount);
+}
+
+function beginThemeFade(nextId: ThemeId, now: number): void {
+  if (reducedMotion) {
+    themeFade = null;
+    activeThemeId = nextId;
+    return;
+  }
+  const from = visualTheme(now);
+  activeThemeId = nextId;
+  themeFade = { from, to: themeById(nextId), started: now };
+}
+
+function paintPreviews(): void {
+  themeGrid.querySelectorAll<HTMLCanvasElement>('.theme-preview').forEach((canvas) => {
+    const width = Math.round(canvas.clientWidth);
+    const height = Math.round(canvas.clientHeight);
+    if (width < 2 || height < 2) return;
+    const key = `${width}x${height}`;
+    if (canvas.dataset.drawn === key) return;
+    const input = canvas.parentElement?.querySelector('input');
+    drawThemePreview(canvas, themeById(parseThemeId(input?.value)));
+    canvas.dataset.drawn = key;
+  });
+}
+
+function selectTheme(id: ThemeId): void {
+  selectedThemeId = id;
+  saveStoredTheme(id);
+  if (game.status !== 'running' && game.status !== 'paused') {
+    activeThemeId = id;
+    themeFade = null;
+    applyChrome(themeById(id));
+  }
+}
+
+function buildThemeCards(): void {
+  for (const theme of THEMES) {
+    const label = document.createElement('label');
+    label.className = 'theme-card';
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'theme';
+    input.value = theme.id;
+    input.checked = theme.id === selectedThemeId;
+    const canvas = document.createElement('canvas');
+    canvas.className = 'theme-preview';
+    canvas.width = 320;
+    canvas.height = 96;
+    const name = document.createElement('span');
+    name.className = 'theme-name';
+    name.textContent = theme.name;
+    const blurb = document.createElement('small');
+    blurb.textContent = theme.blurb;
+    label.append(input, canvas, name, blurb);
+    input.addEventListener('change', () => {
+      if (input.checked) selectTheme(theme.id);
+    });
+    themeGrid.append(label);
+  }
 }
 
 function showBanner(message: string): void {
@@ -115,17 +254,9 @@ function showBanner(message: string): void {
   bannerTimer = window.setTimeout(() => banner.classList.remove('show'), 720);
 }
 
-function showOverlay(mode: 'ready' | 'paused' | 'over', isRecord = false): void {
+function showOverlay(mode: 'paused' | 'over', isRecord = false): void {
   overlay.classList.add('open');
   overlay.dataset.screen = mode;
-  keys.classList.toggle('is-hidden', mode !== 'ready');
-  if (mode === 'ready') {
-    kicker.textContent = 'Prêt';
-    title.textContent = 'Tetris';
-    text.textContent = 'Complète des lignes, monte en niveau et bats ton record.';
-    action.textContent = 'Jouer';
-    return;
-  }
   if (mode === 'paused') {
     kicker.textContent = 'En pause';
     title.textContent = 'Pause';
@@ -146,6 +277,19 @@ function hideOverlay(): void {
   delete overlay.dataset.screen;
 }
 
+function showHome(focusPlay = false): void {
+  home.hidden = false;
+  app.setAttribute('aria-hidden', 'true');
+  applyChrome(themeById(selectedThemeId));
+  if (focusPlay) homePlay.focus();
+  requestAnimationFrame(() => paintPreviews());
+}
+
+function hideHome(): void {
+  home.hidden = true;
+  app.removeAttribute('aria-hidden');
+}
+
 function clearing(): boolean {
   return clearAnim !== null;
 }
@@ -164,7 +308,13 @@ function clearView(now: number): LineClearView | null {
 function settleClear(now: number): void {
   if (!clearAnim) return;
   if (now - clearAnim.started < lineClearDuration(reducedMotion).total) return;
+  const cleared = clearAnim.count;
   clearAnim = null;
+  const nextTheme = themeAfterClear(activeThemeId, cleared, randomThemes);
+  if (nextTheme !== activeThemeId) {
+    beginThemeFade(nextTheme, now);
+    live.textContent = `Nouveau thème : ${themeById(nextTheme).name}.`;
+  }
   if (game.status === 'over') {
     const isRecord = game.score > bestAtStart && game.score > 0;
     input.reset();
@@ -173,10 +323,12 @@ function settleClear(now: number): void {
 }
 
 function paint(now: number): void {
+  const theme = visualTheme(now);
+  applyChrome(theme);
   layoutBoard();
-  drawBoard(board, game, flash, clearView(now));
-  drawHold(holdCanvas, game.hold, game.holdLocked);
-  drawNext(nextCanvas, game.upcoming);
+  drawBoard(board, game, flash, clearView(now), theme);
+  drawHold(holdCanvas, game.hold, game.holdLocked, theme);
+  drawNext(nextCanvas, game.upcoming, theme);
 }
 
 function apply(step: StepResult, before: number): void {
@@ -214,15 +366,30 @@ function run(actionFn: () => StepResult): void {
 
 function startGame(): void {
   bestAtStart = best;
+  activeThemeId = selectedThemeId;
+  themeFade = null;
   game.start();
   clearAnim = null;
   gravityAcc = 0;
   flash = 0;
   input.reset();
   hideOverlay();
+  hideHome();
   action.blur();
+  homePlay.blur();
   refresh();
   live.textContent = 'Partie lancée.';
+}
+
+function goHome(): void {
+  if (clearing()) return;
+  if (game.status === 'running' || game.status === 'paused') return;
+  input.reset();
+  hideOverlay();
+  activeThemeId = selectedThemeId;
+  themeFade = null;
+  showHome(true);
+  live.textContent = 'Écran d’accueil.';
 }
 
 function togglePause(): void {
@@ -276,6 +443,17 @@ const input = attachInput(
 
 pauseButton.addEventListener('click', () => togglePause());
 action.addEventListener('click', () => confirm());
+homeButton.addEventListener('click', () => goHome());
+homePlay.addEventListener('click', () => startGame());
+randomInput.checked = randomThemes;
+randomInput.addEventListener('change', () => {
+  randomThemes = randomInput.checked;
+  saveStoredRandom(randomThemes);
+});
+buildThemeCards();
+window.addEventListener('resize', () => {
+  if (!home.hidden) paintPreviews();
+});
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && game.status === 'running' && !clearing()) togglePause();
@@ -298,10 +476,11 @@ function frame(now: number): void {
     input.sample(dt);
   }
   if (flash > 0) flash = Math.max(0, flash - dt / 240);
+  if (!home.hidden) paintPreviews();
   paint(now);
   requestAnimationFrame(frame);
 }
 
 refresh();
-showOverlay('ready');
+showHome(false);
 requestAnimationFrame(frame);
