@@ -90,12 +90,108 @@ function colorAlpha(input: string, alpha: number): string {
 }
 
 function blockRadius(theme: Theme, edge: number): number {
-  if (theme.style === 'pixel') return Math.min(1.5, edge * 0.08);
-  if (theme.style === 'candy') return edge * 0.42;
+  if (theme.style === 'pixel' || theme.style === 'code') return Math.min(1.5, edge * 0.08);
+  if (theme.style === 'candy' || theme.style === 'water') return edge * 0.46;
   if (theme.style === 'soft') return edge * 0.34;
+  if (theme.style === 'crystal') return edge * 0.08;
+  if (theme.style === 'grain' || theme.style === 'magma') return edge * 0.12;
+  if (theme.style === 'frost') return edge * 0.18;
   if (theme.style === 'festive') return edge * 0.22;
   if (theme.style === 'neon') return edge * 0.16;
   return edge * 0.22;
+}
+
+function hash2(x: number, y: number): number {
+  let n = Math.imul(x + 13, 374761393) ^ Math.imul(y + 29, 668265263);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return (n ^ (n >>> 16)) >>> 0;
+}
+
+const CODE_GLYPHS = '01<>[]{}#+*$@%&';
+
+function paintMotif(
+  ctx: CanvasRenderingContext2D,
+  theme: Theme,
+  width: number,
+  height: number,
+  cell: number,
+): void {
+  const style = theme.style;
+  if (style !== 'crystal' && style !== 'water' && style !== 'magma' && style !== 'grain' && style !== 'frost' && style !== 'code') {
+    return;
+  }
+  ctx.save();
+  const cols = Math.max(1, Math.ceil(width / cell));
+  const rows = Math.max(1, Math.ceil(height / cell));
+  if (style === 'grain') {
+    ctx.save();
+    ctx.lineWidth = 1;
+    for (let y = 5; y < height; y += 6) {
+      ctx.strokeStyle = y % 12 === 0 ? 'rgba(74, 42, 18, 0.45)' : 'rgba(240, 210, 160, 0.08)';
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      const wobble = Math.sin(y * 0.33) * 2.2;
+      ctx.bezierCurveTo(width * 0.33, y + wobble, width * 0.66, y - wobble, width, y + wobble * 0.4);
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+  for (let y = 0; y < rows; y += 1) {
+    for (let x = 0; x < cols; x += 1) {
+      const h = hash2(x, y + (style === 'code' ? 3 : 0));
+      const cx = x * cell + ((h % 17) / 17) * cell;
+      const cy = y * cell + (((h >> 4) % 19) / 19) * cell;
+      if (style === 'crystal' && h % 5 === 0) {
+        const arm = (h % 3) + 0.7;
+        ctx.fillStyle = h % 2 === 0 ? 'rgba(255,255,255,0.9)' : 'rgba(186, 214, 255, 0.75)';
+        ctx.fillRect(cx, cy - arm, 1.3, arm * 2);
+        ctx.fillRect(cx - arm, cy, arm * 2, 1.3);
+      } else if (style === 'water' && h % 4 === 0) {
+        const radius = 1.6 + (h % 5);
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(190, 240, 255, 0.14)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      } else if (style === 'magma' && h % 6 === 0) {
+        const radius = cell * 0.42;
+        const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+        glow.addColorStop(0, 'rgba(255, 150, 40, 0.55)');
+        glow.addColorStop(1, 'rgba(255, 40, 0, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+      } else if (style === 'frost' && h % 3 === 0) {
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.fillRect(cx, cy, h % 2 === 0 ? 1.6 : 1, 1);
+      } else if (style === 'code' && h % 2 === 0) {
+        ctx.fillStyle = 'rgba(80, 255, 120, 0.22)';
+        ctx.font = `${Math.max(8, cell * 0.38)}px "IBM Plex Mono", ui-monospace, monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(CODE_GLYPHS[h % CODE_GLYPHS.length] ?? '0', x * cell + cell / 2, y * cell + cell / 2);
+      }
+    }
+  }
+  ctx.restore();
+}
+
+function gemPath(ctx: CanvasRenderingContext2D, px: number, py: number, edge: number): void {
+  const cx = px + edge / 2;
+  const cy = py + edge / 2;
+  const radius = edge * 0.52;
+  ctx.beginPath();
+  for (let i = 0; i < 6; i += 1) {
+    const angle = -Math.PI / 2 + (i * Math.PI) / 3;
+    const x = cx + Math.cos(angle) * radius;
+    const y = cy + Math.sin(angle) * radius;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
 }
 
 function paintBlock(
@@ -107,25 +203,33 @@ function paintBlock(
   mode: 'solid' | 'ghost' | 'active',
   theme: Theme,
   fx?: CellFx,
+  mark = 0,
 ): void {
   const hot = Math.min(1, fx?.hot ?? 0);
   const paint = mixToward(color, theme.clear, hot);
   const radius = blockRadius(theme, edge);
+  const textured = theme.style === 'crystal' || theme.style === 'water' || theme.style === 'magma'
+    || theme.style === 'grain' || theme.style === 'frost' || theme.style === 'code';
   ctx.save();
-  roundPath(ctx, px, py, edge, edge, radius);
+  if (theme.style === 'crystal') gemPath(ctx, px, py, edge);
+  else roundPath(ctx, px, py, edge, edge, radius);
 
   if (mode === 'ghost') {
     if (theme.ghost === 'soft') {
-      ctx.globalAlpha *= 0.32;
+      ctx.globalAlpha *= 0.4;
       ctx.fillStyle = color;
       ctx.fill();
-    } else {
-      ctx.globalAlpha *= theme.ghost === 'glow' ? 0.95 : 0.82;
+      ctx.globalAlpha = 0.8;
       ctx.strokeStyle = color;
-      ctx.lineWidth = Math.max(1.5, edge * (theme.style === 'pixel' ? 0.14 : 0.08));
+      ctx.lineWidth = Math.max(1.5, edge * 0.07);
+      ctx.stroke();
+    } else {
+      ctx.globalAlpha *= theme.ghost === 'glow' ? 0.95 : 0.9;
+      ctx.strokeStyle = theme.style === 'frost' ? '#f7fbff' : color;
+      ctx.lineWidth = Math.max(1.7, edge * (theme.style === 'pixel' || theme.style === 'code' ? 0.14 : 0.09));
       if (theme.ghost === 'glow') {
         ctx.shadowColor = color;
-        ctx.shadowBlur = edge * 0.85;
+        ctx.shadowBlur = edge * 0.9;
       }
       ctx.stroke();
     }
@@ -135,9 +239,10 @@ function paintBlock(
 
   const glow = fx?.glow ?? 0;
   const neon = theme.style === 'neon';
-  if (neon || glow > 0 || (mode === 'active' && theme.style !== 'pixel')) {
+  const castsGlow = neon || theme.style === 'crystal' || theme.style === 'magma' || theme.style === 'water';
+  if (castsGlow || glow > 0 || (mode === 'active' && theme.style !== 'pixel' && theme.style !== 'code' && theme.style !== 'grain')) {
     ctx.shadowColor = glow > 0 ? theme.clear : color;
-    ctx.shadowBlur = edge * (neon ? 0.75 : glow > 0 ? 0.35 + glow * 0.55 : 0.4);
+    ctx.shadowBlur = edge * (neon || theme.style === 'magma' ? 0.75 : glow > 0 ? 0.35 + glow * 0.55 : 0.35);
   }
 
   if (theme.style === 'pixel' || hot > 0.72) {
@@ -147,6 +252,19 @@ function paintBlock(
     ctx.strokeStyle = theme.style === 'pixel' && hot < 0.45 ? shade(color, -60) : colorAlpha(theme.clear, 0.55);
     ctx.lineWidth = theme.style === 'pixel' ? Math.max(1, edge * 0.1) : 1;
     ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (textured) {
+    paintTextured(ctx, px, py, edge, color, theme, mark);
+    ctx.shadowBlur = 0;
+    if (hot > 0) {
+      ctx.fillStyle = colorAlpha(theme.clear, hot * 0.82);
+      if (theme.style === 'crystal') gemPath(ctx, px, py, edge);
+      else roundPath(ctx, px, py, edge, edge, radius);
+      ctx.fill();
+    }
     ctx.restore();
     return;
   }
@@ -188,6 +306,153 @@ function paintBlock(
   ctx.restore();
 }
 
+function paintTextured(
+  ctx: CanvasRenderingContext2D,
+  px: number,
+  py: number,
+  edge: number,
+  color: string,
+  theme: Theme,
+  mark: number,
+): void {
+  if (theme.style === 'crystal') {
+    const gradient = ctx.createLinearGradient(px, py, px + edge, py + edge);
+    gradient.addColorStop(0, '#ffffff');
+    gradient.addColorStop(0.28, shade(color, 40));
+    gradient.addColorStop(1, shade(color, -50));
+    ctx.fillStyle = gradient;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = Math.max(1, edge * 0.06);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(px + edge * 0.5, py + edge * 0.08);
+    ctx.lineTo(px + edge * 0.22, py + edge * 0.78);
+    ctx.lineTo(px + edge * 0.5, py + edge * 0.48);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255,255,255,0.38)';
+    ctx.fill();
+    return;
+  }
+
+  if (theme.style === 'water') {
+    const gradient = ctx.createLinearGradient(px, py, px, py + edge);
+    gradient.addColorStop(0, shade(color, 50));
+    gradient.addColorStop(0.45, color);
+    gradient.addColorStop(1, shade(color, -40));
+    ctx.fillStyle = gradient;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = Math.max(1, edge * 0.06);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.beginPath();
+    ctx.ellipse(px + edge * 0.32, py + edge * 0.28, edge * 0.16, edge * 0.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.beginPath();
+    ctx.arc(px + edge * 0.68, py + edge * 0.62, edge * 0.1, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+
+  if (theme.style === 'magma') {
+    ctx.fillStyle = shade(color, -55);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    const core = ctx.createRadialGradient(px + edge * 0.5, py + edge * 0.55, edge * 0.05, px + edge * 0.5, py + edge * 0.5, edge * 0.42);
+    core.addColorStop(0, '#fff6c8');
+    core.addColorStop(0.45, color);
+    core.addColorStop(1, shade(color, -35));
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.ellipse(px + edge * 0.5, py + edge * 0.55, edge * 0.32, edge * 0.26, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(40, 8, 0, 0.65)';
+    ctx.lineWidth = Math.max(1, edge * 0.045);
+    ctx.beginPath();
+    ctx.moveTo(px + edge * 0.2, py + edge * 0.35);
+    ctx.lineTo(px + edge * 0.48, py + edge * 0.55);
+    ctx.lineTo(px + edge * 0.32, py + edge * 0.78);
+    ctx.moveTo(px + edge * 0.62, py + edge * 0.28);
+    ctx.lineTo(px + edge * 0.7, py + edge * 0.62);
+    ctx.stroke();
+    ctx.strokeStyle = shade(color, -70);
+    ctx.lineWidth = Math.max(1.5, edge * 0.08);
+    roundPath(ctx, px, py, edge, edge, blockRadius(theme, edge));
+    ctx.stroke();
+    return;
+  }
+
+  if (theme.style === 'grain') {
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.save();
+    roundPath(ctx, px, py, edge, edge, blockRadius(theme, edge));
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(62, 32, 14, 0.45)';
+    ctx.lineWidth = Math.max(1, edge * 0.045);
+    for (let band = 0; band < 4; band += 1) {
+      const y = py + edge * (0.18 + band * 0.2) + ((mark + band) % 3) - 1;
+      ctx.beginPath();
+      ctx.moveTo(px, y);
+      ctx.bezierCurveTo(px + edge * 0.35, y + 1.6, px + edge * 0.7, y - 1.4, px + edge, y + 0.4);
+      ctx.stroke();
+    }
+    ctx.restore();
+    roundPath(ctx, px, py, edge, edge, blockRadius(theme, edge));
+    ctx.strokeStyle = 'rgba(40, 22, 10, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    return;
+  }
+
+  if (theme.style === 'frost') {
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.fill();
+    ctx.fillStyle = colorAlpha(color, 0.62);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = Math.max(1.4, edge * 0.07);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+    ctx.lineWidth = 1;
+    const ticks: Array<[number, number, number, number]> = [
+      [px + 2, py + edge * 0.22, px + edge * 0.18, py + 2],
+      [px + edge - 2, py + edge * 0.2, px + edge * 0.82, py + 2],
+      [px + 2, py + edge * 0.78, px + edge * 0.16, py + edge - 2],
+    ];
+    for (const [x1, y1, x2, y2] of ticks) {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+    return;
+  }
+
+  ctx.fillStyle = '#031208';
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1.4, edge * 0.08);
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.font = `700 ${Math.max(8, edge * 0.42)}px "IBM Plex Mono", ui-monospace, monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const glyph = CODE_GLYPHS[Math.abs(mark) % CODE_GLYPHS.length] ?? '0';
+  const second = CODE_GLYPHS[Math.abs(mark * 3 + 5) % CODE_GLYPHS.length] ?? '1';
+  ctx.fillText(glyph, px + edge * 0.36, py + edge * 0.42);
+  ctx.globalAlpha *= 0.75;
+  ctx.font = `600 ${Math.max(7, edge * 0.28)}px "IBM Plex Mono", ui-monospace, monospace`;
+  ctx.fillText(second, px + edge * 0.7, py + edge * 0.68);
+}
+
 function drawCell(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -211,7 +476,7 @@ function drawCell(
     ctx.scale(fx.scale, fx.scale);
     ctx.translate(-cx, -cy);
   }
-  paintBlock(ctx, px, py, edge, color, mode, theme, fx);
+  paintBlock(ctx, px, py, edge, color, mode, theme, fx, x * 13 + y * 29);
   ctx.restore();
 }
 
@@ -290,6 +555,7 @@ export function drawBoard(
   background.addColorStop(1, theme.background[1]);
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, width, height);
+  paintMotif(ctx, theme, width, height, cell);
 
   const inset = Math.max(1, cell * (theme.style === 'pixel' ? 0.08 : 0.1));
   const radius = theme.style === 'pixel' ? 1 : cell * 0.18;
@@ -407,7 +673,17 @@ function drawCenteredPiece(
   for (const block of cells) {
     const inset = Math.max(1, cell * (theme.style === 'pixel' ? 0.06 : 0.08));
     const edge = cell - inset * 2;
-    paintBlock(ctx, offsetX + block.x * cell + inset, offsetY + block.y * cell + inset, edge, theme.colors[id], 'solid', theme);
+    paintBlock(
+      ctx,
+      offsetX + block.x * cell + inset,
+      offsetY + block.y * cell + inset,
+      edge,
+      theme.colors[id],
+      'solid',
+      theme,
+      undefined,
+      block.x * 5 + block.y * 9,
+    );
   }
   ctx.restore();
 }
@@ -426,6 +702,7 @@ export function drawThemePreview(canvas: HTMLCanvasElement, theme: Theme): void 
   background.addColorStop(1, theme.background[1]);
   ctx.fillStyle = background;
   ctx.fill();
+  paintMotif(ctx, theme, width, height, Math.max(12, height / 3));
   const slotW = width / PREVIEW_IDS.length;
   PREVIEW_IDS.forEach((id, index) => {
     drawCenteredPiece(ctx, id, index * slotW, 0, slotW, height, 1, theme);

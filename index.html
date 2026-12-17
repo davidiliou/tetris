@@ -34,6 +34,12 @@
           <p id="home-lead">Choisis un thème de blocs, puis joue.</p>
           <p id="home-best" class="home-best"></p>
         </header>
+        <div class="mode-tabs" role="tablist" aria-label="Mode de jeu">
+          <button type="button" id="tab-classic" class="mode-tab" role="tab" aria-selected="true">Classique</button>
+          <button type="button" id="tab-challenge" class="mode-tab" role="tab" aria-selected="false">Défi</button>
+        </div>
+        <div id="level-grid" class="level-grid" role="list" aria-label="Niveaux du défi" hidden></div>
+        <p id="challenge-help" class="challenge-help" hidden>Un niveau réussi débloque le suivant. La vitesse ne change pas pendant le défi.</p>
         <div class="theme-grid" id="theme-grid" role="radiogroup" aria-label="Thème des blocs"></div>
         <label class="random-toggle">
           <input id="random-theme" type="checkbox" />
@@ -74,11 +80,11 @@
           </div>
           <div>
             <p class="brand-title">Tetris</p>
-            <p class="brand-tag">Grille 10×20</p>
+            <p class="brand-tag" id="brand-tag">Grille 10×20</p>
           </div>
         </div>
         <div class="best-pill" id="best-pill">
-          <span>Meilleur score</span>
+          <span id="best-label">Meilleur score</span>
           <strong id="best">0</strong>
         </div>
       </header>
@@ -102,7 +108,7 @@
               <strong id="lines">0</strong>
             </div>
             <div class="stat">
-              <span>Niveau</span>
+              <span id="level-label">Niveau</span>
               <strong id="level">1</strong>
             </div>
           </div>
@@ -171,6 +177,7 @@
         <h2 id="overlay-title">Tetris</h2>
         <p id="overlay-text">Complète des lignes, monte en niveau et bats ton record.</p>
         <button id="overlay-action" class="primary" type="button">Jouer</button>
+        <button id="overlay-next" class="secondary" type="button">Niveau suivant</button>
         <button id="overlay-home" class="secondary" type="button">Accueil</button>
       </div>
     </div>

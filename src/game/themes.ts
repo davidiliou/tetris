@@ -1,10 +1,35 @@
 import { COLORS } from './pieces';
 import { PIECE_IDS, type PieceId } from './types';
 
-export const THEME_IDS = ['classique', 'neon', 'pastel', 'retro', 'bonbons', 'noel'] as const;
+export const THEME_IDS = [
+  'classique',
+  'neon',
+  'pastel',
+  'retro',
+  'bonbons',
+  'noel',
+  'espace',
+  'ocean',
+  'lave',
+  'bois',
+  'glace',
+  'matrix',
+] as const;
 
 export type ThemeId = (typeof THEME_IDS)[number];
-export type CellStyle = 'gloss' | 'neon' | 'soft' | 'pixel' | 'candy' | 'festive';
+export type CellStyle =
+  | 'gloss'
+  | 'neon'
+  | 'soft'
+  | 'pixel'
+  | 'candy'
+  | 'festive'
+  | 'crystal'
+  | 'water'
+  | 'magma'
+  | 'grain'
+  | 'frost'
+  | 'code';
 export type GhostStyle = 'outline' | 'soft' | 'glow';
 
 export interface Theme {
@@ -128,6 +153,120 @@ export const THEMES: readonly Theme[] = [
     clear: '#fff1c4',
     background: ['#14281c', '#1a0c12'],
     grid: ['rgba(255,241,196,0.035)', 'rgba(31,170,98,0.07)'],
+  },
+  {
+    id: 'espace',
+    name: 'Espace',
+    blurb: 'Étoiles et cristaux',
+    colors: {
+      I: '#8ee7ff',
+      O: '#ffcc66',
+      T: '#d08bff',
+      S: '#5dffe1',
+      Z: '#ff6d8a',
+      J: '#8aa2ff',
+      L: '#f5b0ff',
+    },
+    style: 'crystal',
+    ghost: 'glow',
+    clear: '#f4f7ff',
+    background: ['#10182e', '#050814'],
+    grid: ['rgba(140,170,255,0.035)', 'rgba(140,170,255,0.06)'],
+  },
+  {
+    id: 'ocean',
+    name: 'Océan',
+    blurb: 'Bulles et reflets',
+    colors: {
+      I: '#49d4ff',
+      O: '#ffe9a0',
+      T: '#1d6fe0',
+      S: '#1ad6a0',
+      Z: '#ff5d8f',
+      J: '#6f8cff',
+      L: '#c8fff4',
+    },
+    style: 'water',
+    ghost: 'outline',
+    clear: '#e9fbff',
+    background: ['#0a4c66', '#06263a'],
+    grid: ['rgba(120,210,255,0.05)', 'rgba(120,210,255,0.09)'],
+  },
+  {
+    id: 'lave',
+    name: 'Lave',
+    blurb: 'Cœur incandescent',
+    colors: {
+      I: '#ffb000',
+      O: '#ffe566',
+      T: '#ff4b1f',
+      S: '#ff2d2d',
+      Z: '#ff8a1e',
+      J: '#b42318',
+      L: '#ffd0a6',
+    },
+    style: 'magma',
+    ghost: 'glow',
+    clear: '#fff1d6',
+    background: ['#3a0d06', '#140403'],
+    grid: ['rgba(255,90,20,0.05)', 'rgba(255,90,20,0.1)'],
+  },
+  {
+    id: 'bois',
+    name: 'Bois',
+    blurb: 'Veinures',
+    colors: {
+      I: '#f0d2a0',
+      O: '#e0a83a',
+      T: '#8a542c',
+      S: '#6a3b22',
+      Z: '#c47a3a',
+      J: '#3e2918',
+      L: '#f6e2c4',
+    },
+    style: 'grain',
+    ghost: 'outline',
+    clear: '#fff4e0',
+    background: ['#3a2616', '#24160c'],
+    grid: ['rgba(232,196,140,0.05)', 'rgba(90,52,24,0.18)'],
+  },
+  {
+    id: 'glace',
+    name: 'Glace',
+    blurb: 'Givre translucide',
+    colors: {
+      I: '#f7fcff',
+      O: '#d5f1ff',
+      T: '#7ec8ea',
+      S: '#c8fff6',
+      Z: '#a9d4ff',
+      J: '#e7f3ff',
+      L: '#b7e4ff',
+    },
+    style: 'frost',
+    ghost: 'outline',
+    clear: '#ffffff',
+    background: ['#24506c', '#163044'],
+    grid: ['rgba(220,245,255,0.05)', 'rgba(220,245,255,0.1)'],
+  },
+  {
+    id: 'matrix',
+    name: 'Matrix',
+    blurb: 'Pluie de caractères',
+    colors: {
+      I: '#c8ffc4',
+      O: '#39ff14',
+      T: '#00e05a',
+      S: '#7dff6b',
+      Z: '#14964a',
+      J: '#b6ff4a',
+      L: '#e8ffe4',
+    },
+    style: 'code',
+    ghost: 'outline',
+    clear: '#d8ffd8',
+    background: ['#031208', '#020805'],
+    grid: ['rgba(0,255,70,0.05)', 'rgba(0,255,70,0.1)'],
   },
 ];
 

@@ -14,6 +14,13 @@ import {
   type StepResult,
 } from './types';
 
+export interface StartOptions {
+  level?: number;
+  grid?: Grid;
+  /** La vitesse reste celle du niveau, même après des lignes. */
+  fixedSpeed?: boolean;
+}
+
 export interface ClearSnapshot {
   rows: number[];
   grid: Grid;
@@ -29,6 +36,7 @@ export class Game {
   score = 0;
   lines = 0;
   level = 1;
+  fixedSpeed = false;
   status: Status = 'ready';
 
   private readonly bag: SevenBag;
@@ -50,15 +58,16 @@ export class Game {
     return ghostOf(this.grid, this.current);
   }
 
-  start(): void {
-    this.grid = emptyGrid();
+  start(options: StartOptions = {}): void {
+    this.grid = options.grid ? options.grid.map((row) => row.slice()) : emptyGrid();
     this.clearSnapshot = null;
     this.current = null;
     this.hold = null;
     this.holdLocked = false;
     this.score = 0;
     this.lines = 0;
-    this.level = 1;
+    this.level = Math.max(1, Math.floor(options.level ?? 1));
+    this.fixedSpeed = options.fixedSpeed === true;
     this.status = 'running';
     this.spawn();
   }
@@ -164,7 +173,7 @@ export class Game {
     if (cleared.cleared > 0) {
       this.score += pointsForLines(cleared.cleared, this.level);
       this.lines += cleared.cleared;
-      this.level = levelFromLines(this.lines);
+      if (!this.fixedSpeed) this.level = levelFromLines(this.lines);
     }
     this.spawn();
     return { cleared: cleared.cleared, locked: true };

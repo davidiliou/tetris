@@ -1,4 +1,21 @@
 import './style.css';
+import {
+  CHALLENGE_LEVELS,
+  advanceClock,
+  challengeByLevel,
+  challengeGrid,
+  challengeVerdict,
+  describeDuration,
+  emptyProgress,
+  formatClock,
+  isUnlocked,
+  nextChallenge,
+  parseProgress,
+  recordVictory,
+  remainingMs,
+  serializeProgress,
+  type ChallengeProgress,
+} from './game/challenge';
 import { Game } from './game/engine';
 import { lineClearDuration } from './game/lineClear';
 import {
@@ -19,6 +36,7 @@ import { drawBoard, drawHold, drawNext, drawThemePreview, type LineClearView } f
 const STORAGE_KEY = 'tetris.meilleur-score';
 const THEME_KEY = 'tetris.theme';
 const RANDOM_KEY = 'tetris.theme-aleatoire';
+const PROGRESS_KEY = 'tetris.defi';
 const LINE_NAMES = ['', 'Simple', 'Double', 'Triple', 'Tetris'];
 
 function must<T extends HTMLElement>(id: string): T {
@@ -85,10 +103,41 @@ function saveStoredRandom(enabled: boolean): void {
   }
 }
 
+function loadProgress(): ChallengeProgress {
+  try {
+    return parseProgress(localStorage.getItem(PROGRESS_KEY));
+  } catch {
+    return emptyProgress();
+  }
+}
+
+function saveProgress(value: ChallengeProgress): void {
+  try {
+    localStorage.setItem(PROGRESS_KEY, serializeProgress(value));
+  } catch {
+    /* La progression reste en mémoire le temps de la visite. */
+  }
+}
+
+function suggestedLevel(value: ChallengeProgress): number {
+  for (let level = 1; level <= value.unlocked; level += 1) {
+    if (!value.cleared.includes(level)) return level;
+  }
+  return value.unlocked;
+}
+
 const game = new Game();
 let selectedThemeId = loadStoredTheme();
 let activeThemeId = selectedThemeId;
 let randomThemes = loadStoredRandom();
+let progress = loadProgress();
+let homeMode: 'classic' | 'challenge' = 'classic';
+let mode: 'classic' | 'challenge' = 'classic';
+let selectedChallenge = suggestedLevel(progress);
+let challengeLevel = 1;
+let challengeElapsed = 0;
+let challengeDuration = 60_000;
+let challengeResult: 'won' | 'lost' | null = null;
 let best = loadBest();
 let bestAtStart = best;
 let gravityAcc = 0;
@@ -116,7 +165,10 @@ let themeFade: ThemeFade | null = null;
 const scoreEl = must<HTMLElement>('score');
 const linesEl = must<HTMLElement>('lines');
 const levelEl = must<HTMLElement>('level');
+const levelLabel = must<HTMLElement>('level-label');
 const bestEl = must<HTMLElement>('best');
+const bestLabel = must<HTMLElement>('best-label');
+const brandTag = must<HTMLElement>('brand-tag');
 const levelBar = must<HTMLElement>('level-bar');
 const pauseButton = must<HTMLButtonElement>('pause-button');
 const board = must<HTMLCanvasElement>('board');
@@ -130,8 +182,14 @@ const kicker = must<HTMLElement>('overlay-kicker');
 const title = must<HTMLElement>('overlay-title');
 const text = must<HTMLElement>('overlay-text');
 const action = must<HTMLButtonElement>('overlay-action');
+const nextButton = must<HTMLButtonElement>('overlay-next');
 const homeButton = must<HTMLButtonElement>('overlay-home');
 const home = must<HTMLElement>('home');
+const homeLead = must<HTMLElement>('home-lead');
+const tabClassic = must<HTMLButtonElement>('tab-classic');
+const tabChallenge = must<HTMLButtonElement>('tab-challenge');
+const levelGrid = must<HTMLElement>('level-grid');
+const challengeHelp = must<HTMLElement>('challenge-help');
 const themeGrid = must<HTMLElement>('theme-grid');
 const randomInput = must<HTMLInputElement>('random-theme');
 const homePlay = must<HTMLButtonElement>('home-play');
@@ -160,13 +218,37 @@ function refresh(): void {
   }
   scoreEl.textContent = format(game.score);
   linesEl.textContent = format(game.lines);
-  levelEl.textContent = String(game.level);
-  bestEl.textContent = format(best);
   homeBest.textContent = best > 0 ? `Meilleur score ${format(best)}` : '';
-  levelBar.style.width = `${(game.lines % 10) * 10}%`;
   const playing = game.status === 'running' || game.status === 'paused';
   pauseButton.disabled = !playing;
   pauseButton.textContent = game.status === 'paused' ? 'Reprendre' : 'Pause';
+  const challenge = mode === 'challenge';
+  bestPill.classList.toggle('is-timer', challenge);
+  levelEl.parentElement?.classList.toggle('is-clock', challenge);
+  levelEl.closest('.stats-panel')?.classList.toggle('is-challenge', challenge);
+  if (challenge) {
+    const leftMs = remainingMs(challengeElapsed, challengeDuration);
+    const left = formatClock(leftMs);
+    bestLabel.textContent = `Vitesse ${challengeLevel}`;
+    bestEl.textContent = left;
+    levelLabel.textContent = 'Temps';
+    levelEl.textContent = left;
+    brandTag.textContent = `Défi ${challengeLevel}`;
+    levelBar.style.width = `${challengeDuration === 0 ? 0 : (leftMs / challengeDuration) * 100}%`;
+    const urgent = challengeResult === null && leftMs <= 10_000;
+    bestPill.classList.toggle('is-urgent', urgent);
+    levelEl.parentElement?.classList.toggle('is-urgent', urgent);
+    bestPill.classList.remove('is-record');
+    return;
+  }
+  bestLabel.textContent = 'Meilleur score';
+  bestEl.textContent = format(best);
+  levelLabel.textContent = 'Niveau';
+  levelEl.textContent = String(game.level);
+  brandTag.textContent = 'Grille 10×20';
+  levelBar.style.width = `${(game.lines % 10) * 10}%`;
+  bestPill.classList.remove('is-urgent');
+  levelEl.parentElement?.classList.remove('is-urgent');
   bestPill.classList.toggle('is-record', best > 0 && game.score === best && game.score > bestAtStart);
 }
 
@@ -277,10 +359,70 @@ function hideOverlay(): void {
   delete overlay.dataset.screen;
 }
 
+function renderLevels(): void {
+  levelGrid.replaceChildren();
+  for (const spec of CHALLENGE_LEVELS) {
+    const unlocked = isUnlocked(progress, spec.level);
+    const cleared = progress.cleared.includes(spec.level);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'level-card';
+    if (cleared) button.classList.add('is-cleared');
+    if (unlocked && spec.level === selectedChallenge) button.classList.add('is-selected');
+    button.disabled = !unlocked;
+    button.setAttribute('aria-pressed', String(unlocked && spec.level === selectedChallenge));
+    const status = !unlocked ? 'verrouillé' : cleared ? 'réussi' : 'à jouer';
+    button.setAttribute(
+      'aria-label',
+      `Niveau ${spec.level}, vitesse ${spec.speed}, ${describeDuration(spec.seconds)}, ${status}`,
+    );
+    const top = document.createElement('span');
+    top.className = 'level-top';
+    const index = document.createElement('strong');
+    index.textContent = String(spec.level);
+    const mark = document.createElement('span');
+    mark.className = 'level-mark';
+    mark.setAttribute('aria-hidden', 'true');
+    mark.textContent = cleared ? '✓' : unlocked ? '' : '🔒';
+    top.append(index, mark);
+    const speed = document.createElement('span');
+    speed.textContent = `Vitesse ${spec.speed}`;
+    const time = document.createElement('small');
+    time.textContent = formatClock(spec.seconds * 1000);
+    button.append(top, speed, time);
+    button.addEventListener('click', () => {
+      selectedChallenge = spec.level;
+      renderLevels();
+      updateHomeMode();
+    });
+    levelGrid.append(button);
+  }
+}
+
+function updateHomeMode(): void {
+  const challenge = homeMode === 'challenge';
+  tabClassic.setAttribute('aria-selected', String(!challenge));
+  tabChallenge.setAttribute('aria-selected', String(challenge));
+  levelGrid.hidden = !challenge;
+  challengeHelp.hidden = !challenge;
+  homeLead.textContent = challenge
+    ? 'Tiens jusqu’au bout du chrono. Des blocs t’attendent déjà en bas.'
+    : 'Choisis un thème de blocs, puis joue.';
+  homePlay.textContent = challenge ? `Jouer le niveau ${selectedChallenge}` : 'Jouer';
+}
+
+function setHomeMode(next: 'classic' | 'challenge'): void {
+  homeMode = next;
+  updateHomeMode();
+}
+
 function showHome(focusPlay = false): void {
   home.hidden = false;
   app.setAttribute('aria-hidden', 'true');
   applyChrome(themeById(selectedThemeId));
+  selectedChallenge = suggestedLevel(progress);
+  renderLevels();
+  updateHomeMode();
   if (focusPlay) homePlay.focus();
   requestAnimationFrame(() => paintPreviews());
 }
@@ -315,11 +457,7 @@ function settleClear(now: number): void {
     beginThemeFade(nextTheme, now);
     live.textContent = `Nouveau thème : ${themeById(nextTheme).name}.`;
   }
-  if (game.status === 'over') {
-    const isRecord = game.score > bestAtStart && game.score > 0;
-    input.reset();
-    showOverlay('over', isRecord);
-  }
+  endIfOver();
 }
 
 function paint(now: number): void {
@@ -352,11 +490,53 @@ function apply(step: StepResult, before: number): void {
     live.textContent = `${name}, ${step.cleared} ${noun}. Score ${format(game.score)}.`;
   }
   refresh();
-  if (game.status === 'over' && !clearAnim) {
-    const isRecord = game.score > bestAtStart && game.score > 0;
-    input.reset();
-    showOverlay('over', isRecord);
+  endIfOver();
+}
+
+function endIfOver(): void {
+  if (game.status !== 'over' || clearAnim) return;
+  if (mode === 'challenge') {
+    finishChallenge('lost');
+    return;
   }
+  const isRecord = game.score > bestAtStart && game.score > 0;
+  input.reset();
+  showOverlay('over', isRecord);
+}
+
+function finishChallenge(verdict: 'won' | 'lost'): void {
+  if (mode !== 'challenge' || challengeResult) return;
+  challengeResult = verdict;
+  if (verdict === 'won') {
+    progress = recordVictory(progress, challengeLevel);
+    saveProgress(progress);
+  }
+  game.status = 'over';
+  input.reset();
+  gravityAcc = 0;
+  refresh();
+  showChallengeEnd(verdict);
+}
+
+function showChallengeEnd(verdict: 'won' | 'lost'): void {
+  overlay.classList.add('open');
+  overlay.dataset.screen = verdict;
+  const spec = challengeByLevel(challengeLevel);
+  const next = nextChallenge(challengeLevel);
+  nextButton.disabled = next === null || !isUnlocked(progress, next);
+  action.textContent = 'Rejouer';
+  if (verdict === 'won') {
+    kicker.textContent = 'Défi réussi';
+    title.textContent = `Niveau ${challengeLevel} terminé`;
+    text.textContent = `Tu as tenu ${describeDuration(spec.seconds)} à la vitesse ${spec.speed}. Score ${format(game.score)}.`;
+    live.textContent = `Défi ${challengeLevel} réussi.`;
+    return;
+  }
+  const left = formatClock(remainingMs(challengeElapsed, challengeDuration));
+  kicker.textContent = 'Défi échoué';
+  title.textContent = 'La pile a débordé';
+  text.textContent = `Il restait ${left}.`;
+  live.textContent = `Défi ${challengeLevel} perdu. Il restait ${left}.`;
 }
 
 function run(actionFn: () => StepResult): void {
@@ -364,21 +544,49 @@ function run(actionFn: () => StepResult): void {
   apply(actionFn(), before);
 }
 
-function startGame(): void {
+function beginSession(): void {
   bestAtStart = best;
   activeThemeId = selectedThemeId;
   themeFade = null;
-  game.start();
   clearAnim = null;
   gravityAcc = 0;
   flash = 0;
+  challengeResult = null;
   input.reset();
   hideOverlay();
   hideHome();
   action.blur();
   homePlay.blur();
+}
+
+function startClassic(): void {
+  mode = 'classic';
+  beginSession();
+  game.start();
   refresh();
   live.textContent = 'Partie lancée.';
+}
+
+function startChallenge(level: number): void {
+  if (!isUnlocked(progress, level)) return;
+  const spec = challengeByLevel(level);
+  mode = 'challenge';
+  challengeLevel = level;
+  challengeElapsed = 0;
+  challengeDuration = spec.seconds * 1000;
+  beginSession();
+  game.start({ level: spec.speed, grid: challengeGrid(level), fixedSpeed: true });
+  refresh();
+  if (game.status === 'over') {
+    finishChallenge('lost');
+    return;
+  }
+  live.textContent = `Défi ${level}. ${describeDuration(spec.seconds)} à la vitesse ${spec.speed}.`;
+}
+
+function playFromHome(): void {
+  if (homeMode === 'challenge') startChallenge(selectedChallenge);
+  else startClassic();
 }
 
 function goHome(): void {
@@ -408,10 +616,26 @@ function togglePause(): void {
   refresh();
 }
 
+function playNext(): void {
+  if (clearing() || mode !== 'challenge') return;
+  const next = nextChallenge(challengeLevel);
+  if (next === null || !isUnlocked(progress, next)) return;
+  startChallenge(next);
+}
+
 function confirm(): void {
   if (clearing()) return;
-  if (game.status === 'paused') togglePause();
-  else if (game.status === 'ready' || game.status === 'over') startGame();
+  if (game.status === 'paused') {
+    togglePause();
+    return;
+  }
+  if (game.status !== 'ready' && game.status !== 'over') return;
+  if (!home.hidden) {
+    playFromHome();
+    return;
+  }
+  if (mode === 'challenge') startChallenge(challengeLevel);
+  else startClassic();
 }
 
 const input = attachInput(
@@ -444,7 +668,10 @@ const input = attachInput(
 pauseButton.addEventListener('click', () => togglePause());
 action.addEventListener('click', () => confirm());
 homeButton.addEventListener('click', () => goHome());
-homePlay.addEventListener('click', () => startGame());
+homePlay.addEventListener('click', () => playFromHome());
+nextButton.addEventListener('click', () => playNext());
+tabClassic.addEventListener('click', () => setHomeMode('classic'));
+tabChallenge.addEventListener('click', () => setHomeMode('challenge'));
 randomInput.checked = randomThemes;
 randomInput.addEventListener('change', () => {
   randomThemes = randomInput.checked;
@@ -463,6 +690,11 @@ function frame(now: number): void {
   const dt = Math.min(100, now - lastFrame);
   lastFrame = now;
   settleClear(now);
+  if (mode === 'challenge' && challengeResult === null && game.status === 'running' && !clearing()) {
+    challengeElapsed = advanceClock(challengeElapsed, challengeDuration, dt, false);
+    if (challengeVerdict(challengeElapsed, challengeDuration, false) === 'won') finishChallenge('won');
+  }
+  if (mode === 'challenge' && (game.status === 'running' || game.status === 'paused' || challengeResult)) refresh();
   if (game.status === 'running' && !clearing()) {
     if (input.softHeld()) gravityAcc = 0;
     else {

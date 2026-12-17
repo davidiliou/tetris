@@ -1,4 +1,12 @@
 import { describe, expect, it } from 'vitest';
+
+function luminance(hex: string): number {
+  const value = Number.parseInt(hex.slice(1), 16);
+  const red = (value >> 16) & 255;
+  const green = (value >> 8) & 255;
+  const blue = value & 255;
+  return (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
+}
 import { PIECE_IDS } from './types';
 import {
   THEME_FADE_MS,
@@ -15,7 +23,7 @@ import {
 } from './themes';
 
 describe('thèmes de blocs', () => {
-  it('propose six thèmes distincts, avec une couleur par pièce', () => {
+  it('propose douze thèmes distincts, avec une couleur par pièce', () => {
     expect(THEMES.map((theme) => theme.id)).toEqual([...THEME_IDS]);
     expect(THEMES.map((theme) => theme.name)).toEqual([
       'Classique',
@@ -24,6 +32,12 @@ describe('thèmes de blocs', () => {
       'Rétro',
       'Bonbons',
       'Noël',
+      'Espace',
+      'Océan',
+      'Lave',
+      'Bois',
+      'Glace',
+      'Matrix',
     ]);
     expect(new Set(THEMES.map((theme) => theme.name)).size).toBe(THEMES.length);
 
@@ -41,6 +55,16 @@ describe('thèmes de blocs', () => {
     expect(themeById('neon').ghost).toBe('glow');
     expect(themeById('pastel').ghost).toBe('soft');
     expect(themeById('classique').ghost).toBe('outline');
+    expect(new Set(THEMES.map((theme) => theme.style)).size).toBe(THEMES.length);
+    expect(themeById('espace').style).toBe('crystal');
+    expect(themeById('ocean').style).toBe('water');
+    expect(themeById('lave').style).toBe('magma');
+    expect(themeById('bois').style).toBe('grain');
+    expect(themeById('glace').style).toBe('frost');
+    expect(themeById('matrix').style).toBe('code');
+    for (const theme of THEMES) {
+      expect(luminance(theme.clear)).toBeGreaterThan(0.72);
+    }
   });
 
   it('éloigne les palettes les unes des autres', () => {
