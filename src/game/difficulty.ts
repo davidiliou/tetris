@@ -4,11 +4,12 @@ import { DROP_INTERVALS_MS, dropInterval } from './scoring';
 export const MAX_SPEED_LEVEL = DROP_INTERVALS_MS.length;
 
 export const DIFFICULTIES = [
-  { id: 'facile', name: 'Facile', speed: 1, ghost: true },
-  { id: 'moyen', name: 'Moyen', speed: 3, ghost: true },
-  { id: 'difficile', name: 'Difficile', speed: 6, ghost: true },
-  { id: 'expert', name: 'Expert', speed: 9, ghost: false },
-  { id: 'impossible', name: 'Impossible', speed: MAX_SPEED_LEVEL, ghost: false },
+  { id: 'facile', name: 'Facile', speed: 1, ghost: true, progressive: false },
+  { id: 'moyen', name: 'Moyen', speed: 3, ghost: true, progressive: false },
+  { id: 'difficile', name: 'Difficile', speed: 6, ghost: true, progressive: false },
+  { id: 'expert', name: 'Expert', speed: 9, ghost: false, progressive: false },
+  { id: 'impossible', name: 'Impossible', speed: MAX_SPEED_LEVEL, ghost: false, progressive: false },
+  { id: 'progressif', name: 'Progressif', speed: 1, ghost: true, progressive: true },
 ] as const;
 
 export type DifficultyId = (typeof DIFFICULTIES)[number]['id'];
@@ -16,10 +17,12 @@ export type DifficultyId = (typeof DIFFICULTIES)[number]['id'];
 export interface Difficulty {
   id: DifficultyId;
   name: string;
-  /** Vitesse de chute, fixe pendant toute la partie. */
+  /** Vitesse de départ. Fixe, sauf en Progressif. */
   speed: number;
   /** Expert et Impossible n’annoncent pas où la pièce va se poser. */
   ghost: boolean;
+  /** La chute suit le niveau, tous les 10 lignes, jusqu’au maximum. */
+  progressive: boolean;
 }
 
 export type BestTable = Record<DifficultyId, number>;
@@ -43,12 +46,18 @@ export function describeSpeed(speed: number): string {
 }
 
 export function difficultyDetail(spec: Difficulty): string {
+  if (spec.progressive) return 'Démarre à 1, monte tous les 10 lignes';
   const speed = describeSpeed(spec.speed);
   return spec.ghost ? speed : `${speed} · sans pièce fantôme`;
 }
 
+/** Vitesse de chute en Progressif : le niveau, plafonné au dernier palier. */
+export function progressiveSpeed(lines: number): number {
+  return Math.min(MAX_SPEED_LEVEL, Math.max(1, Math.floor(lines / 10) + 1));
+}
+
 export function emptyBests(): BestTable {
-  return { facile: 0, moyen: 0, difficile: 0, expert: 0, impossible: 0 };
+  return { facile: 0, moyen: 0, difficile: 0, expert: 0, impossible: 0, progressif: 0 };
 }
 
 function readScore(value: unknown): number {

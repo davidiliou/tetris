@@ -1,5 +1,6 @@
 import { SevenBag } from './bag';
 import { clearLines, collides, emptyGrid, ghostOf, merge, tryRotate } from './board';
+import { progressiveSpeed } from './difficulty';
 import { cellsOf } from './pieces';
 import { HARD_DROP_POINTS, SOFT_DROP_POINTS, dropInterval, levelFromLines, pointsForLines } from './scoring';
 import {
@@ -21,6 +22,8 @@ export interface StartOptions {
   fixedSpeed?: boolean;
   /** Vitesse de chute fixe. Sans valeur, elle reprend le niveau de départ et ne suit plus les lignes. */
   speed?: number;
+  /** La chute suit le niveau, tous les 10 lignes, jusqu’au maximum. */
+  progressive?: boolean;
   /** Affiche la pièce fantôme. Vrai par défaut. */
   showGhost?: boolean;
 }
@@ -41,8 +44,9 @@ export class Game {
   lines = 0;
   /** Niveau de score : il monte avec les lignes, sans changer la chute. */
   level = 1;
-  /** Niveau de chute, fixé au départ de la partie. */
+  /** Niveau de chute. Fixe, ou calé sur le niveau en Progressif. */
   speed = 1;
+  progressive = false;
   showGhost = true;
   fixedSpeed = false;
   status: Status = 'ready';
@@ -83,7 +87,9 @@ export class Game {
     this.score = 0;
     this.lines = 0;
     this.level = Math.max(1, Math.floor(options.level ?? 1));
-    this.speed = Math.max(1, Math.floor(options.speed ?? this.level));
+    this.progressive = options.progressive === true;
+    this.speed = this.progressive ? 1 : Math.max(1, Math.floor(options.speed ?? this.level));
+    if (this.progressive) this.level = 1;
     this.showGhost = options.showGhost !== false;
     this.fixedSpeed = options.fixedSpeed === true;
     this.status = 'running';
@@ -192,6 +198,7 @@ export class Game {
       this.score += pointsForLines(cleared.cleared, this.level);
       this.lines += cleared.cleared;
       if (!this.fixedSpeed) this.level = levelFromLines(this.lines);
+      if (this.progressive) this.speed = progressiveSpeed(this.lines);
     }
     this.spawn();
     return { cleared: cleared.cleared, locked: true };

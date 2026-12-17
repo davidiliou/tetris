@@ -181,6 +181,8 @@ let bestAtStart = bests[activeDifficulty];
 let gravityAcc = 0;
 let flash = 0;
 let bannerTimer = 0;
+let levelBannerTimer = 0;
+let shownLevel = 1;
 let lastFrame = performance.now();
 
 interface ClearAnim {
@@ -282,7 +284,10 @@ function refresh(): void {
   const challenge = mode === 'challenge';
   const spec = difficultyById(activeDifficulty);
   playDifficultyName.textContent = spec.name;
-  playDifficultyDetail.textContent = difficultyDetail(spec);
+  playDifficultyDetail.textContent =
+    !challenge && spec.progressive && game.status !== 'ready'
+      ? `Niveau ${game.level} · ${describeSpeed(game.speed)}`
+      : difficultyDetail(spec);
   bestPill.classList.toggle('is-timer', challenge);
   levelEl.parentElement?.classList.toggle('is-clock', challenge);
   levelEl.closest('.stats-panel')?.classList.toggle('is-challenge', challenge);
@@ -399,7 +404,30 @@ function showBanner(message: string): void {
   bannerTimer = window.setTimeout(() => banner.classList.remove('show'), 720);
 }
 
+function clearLevelBanner(): void {
+  window.clearTimeout(levelBannerTimer);
+}
+
+function pulseLevel(): void {
+  const stat = levelEl.parentElement;
+  if (!stat) return;
+  stat.classList.remove('is-levelup');
+  void stat.offsetWidth;
+  stat.classList.add('is-levelup');
+}
+
+function scheduleLevelBanner(level: number): void {
+  clearLevelBanner();
+  pulseLevel();
+  levelBannerTimer = window.setTimeout(() => {
+    if (mode !== 'classic' || !game.progressive || game.status === 'over') return;
+    showBanner(`Niveau ${level}`);
+    live.textContent = `Niveau ${level}.`;
+  }, reducedMotion ? 480 : 780);
+}
+
 function showOverlay(mode: 'paused' | 'over', isRecord = false): void {
+  clearLevelBanner();
   overlay.classList.add('open');
   overlay.dataset.screen = mode;
   if (mode === 'paused') {
@@ -477,9 +505,14 @@ function buildDifficultyCards(): void {
     name.textContent = spec.name;
     const speed = document.createElement('span');
     speed.className = 'difficulty-speed';
-    speed.textContent = describeSpeed(spec.speed);
+    speed.textContent = spec.progressive ? '1 → max' : describeSpeed(spec.speed);
     label.append(input, name, speed);
-    if (!spec.ghost) {
+    if (spec.progressive) {
+      const note = document.createElement('small');
+      note.className = 'difficulty-note is-rise';
+      note.textContent = 'tous les 10 lignes';
+      label.append(note);
+    } else if (!spec.ghost) {
       const note = document.createElement('small');
       note.className = 'difficulty-note';
       note.textContent = 'sans pièce fantôme';
@@ -586,7 +619,9 @@ function apply(step: StepResult, before: number): void {
     showBanner(`${name}  +${format(gained)}`);
     const noun = step.cleared > 1 ? 'lignes' : 'ligne';
     live.textContent = `${name}, ${step.cleared} ${noun}. Score ${format(game.score)}.`;
+    if (mode === 'classic' && game.progressive && game.level > shownLevel) scheduleLevelBanner(game.level);
   }
+  shownLevel = game.level;
   refresh();
   endIfOver();
 }
@@ -669,6 +704,7 @@ function presentCountdown(label: string): void {
 }
 
 function beginSession(): void {
+  clearLevelBanner();
   bestAtStart = bests[activeDifficulty];
   activeThemeId = selectedThemeId;
   themeFade = null;
@@ -690,7 +726,8 @@ function startClassic(): void {
   activeDifficulty = selectedDifficulty;
   beginSession();
   const spec = difficultyById(activeDifficulty);
-  game.start({ speed: spec.speed, showGhost: spec.ghost });
+  game.start({ speed: spec.speed, showGhost: spec.ghost, progressive: spec.progressive });
+  shownLevel = game.level;
   refresh();
   live.textContent = `Partie lancée. ${spec.name}, ${difficultyDetail(spec)}.`;
 }
