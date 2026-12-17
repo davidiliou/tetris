@@ -1,16 +1,18 @@
 import { SevenBag } from './bag';
-import { clearLines, collides, emptyGrid, ghostOf, merge, tryRotate } from './board';
+import { BOMB_BLOCK_POINTS, BOMB_SPAWN_X, bombsDue, resolveClear, type Blast, type Shift } from './bomb';
+import { collides, emptyGrid, ghostOf, merge, tryRotate } from './board';
 import { progressiveSpeed } from './difficulty';
 import { cellsOf } from './pieces';
 import { HARD_DROP_POINTS, SOFT_DROP_POINTS, dropInterval, levelFromLines, pointsForLines } from './scoring';
 import {
+  BOMB,
   IDLE_STEP,
   PREVIEW_COUNT,
   SPAWN_X,
   SPAWN_Y,
   type Grid,
+  type Mino,
   type Piece,
-  type PieceId,
   type Status,
   type StepResult,
 } from './types';
@@ -31,6 +33,9 @@ export interface StartOptions {
 export interface ClearSnapshot {
   rows: number[];
   grid: Grid;
+  blasts: Blast[];
+  destroyed: Blast[];
+  shifts: Shift[];
 }
 
 export class Game {
@@ -38,7 +43,7 @@ export class Game {
   /** Grille avant la chute des lignes, pour l'animation. */
   clearSnapshot: ClearSnapshot | null = null;
   current: Piece | null = null;
-  hold: PieceId | null = null;
+  hold: Mino | null = null;
   holdLocked = false;
   score = 0;
   lines = 0;
@@ -57,7 +62,7 @@ export class Game {
     this.bag = new SevenBag(rng, PREVIEW_COUNT);
   }
 
-  get upcoming(): PieceId[] {
+  get upcoming(): Mino[] {
     return this.bag.peek(PREVIEW_COUNT);
   }
 
@@ -166,11 +171,12 @@ export class Game {
     return this.current;
   }
 
-  private spawn(id?: PieceId, fromHold = false): void {
+  private spawn(id?: Mino, fromHold = false): void {
+    const nextId = id ?? this.bag.pull();
     const piece: Piece = {
-      id: id ?? this.bag.pull(),
+      id: nextId,
       rotation: 0,
-      x: SPAWN_X,
+      x: nextId === BOMB ? BOMB_SPAWN_X : SPAWN_X,
       y: SPAWN_Y,
     };
     this.current = piece;
@@ -188,19 +194,31 @@ export class Game {
       this.status = 'over';
       return { cleared: 0, locked: true };
     }
-    const cleared = clearLines(this.grid);
+    const beforeLines = this.lines;
+    const cleared = resolveClear(this.grid);
     this.clearSnapshot =
       cleared.cleared > 0
-        ? { rows: cleared.rows, grid: this.grid.map((row) => row.slice()) }
+        ? {
+            rows: cleared.rows,
+            grid: this.grid.map((row) => row.slice()),
+            blasts: cleared.blasts,
+            destroyed: cleared.destroyed,
+            shifts: cleared.shifts,
+          }
         : null;
     this.grid = cleared.grid;
     if (cleared.cleared > 0) {
       this.score += pointsForLines(cleared.cleared, this.level);
+      this.score += cleared.destroyed.length * BOMB_BLOCK_POINTS * this.level;
       this.lines += cleared.cleared;
       if (!this.fixedSpeed) this.level = levelFromLines(this.lines);
       if (this.progressive) this.speed = progressiveSpeed(this.lines);
     }
+    const due = bombsDue(beforeLines, this.lines);
     this.spawn();
+    if (this.status === 'running') {
+      for (let i = 0; i < due; i += 1) this.bag.insert(BOMB);
+    }
     return { cleared: cleared.cleared, locked: true };
   }
 }

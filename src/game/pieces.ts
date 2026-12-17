@@ -64,6 +64,7 @@ export const COLORS: Record<PieceId, string> = {
 };
 
 export function cellsOf(piece: Piece): Array<{ x: number; y: number }> {
+  if (piece.id === 'B') return [{ x: piece.x, y: piece.y }];
   return SHAPES[piece.id][piece.rotation].map(([x, y]) => ({
     x: piece.x + x,
     y: piece.y + y,

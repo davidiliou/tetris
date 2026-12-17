@@ -1,8 +1,9 @@
+import { explosionFlash, explosionShake, explosionSparks, type Blast, type Shift } from '../game/bomb';
 import type { Game } from '../game/engine';
 import { clearCellVisibility, lineClearPose } from '../game/lineClear';
 import { SHAPES, cellsOf } from '../game/pieces';
 import type { Theme } from '../game/themes';
-import { COLS, ROWS, type Grid, type PieceId } from '../game/types';
+import { BOMB, COLS, ROWS, type Grid, type Mino, type Piece, type PieceId } from '../game/types';
 
 export interface LineClearView {
   grid: Grid;
@@ -10,6 +11,9 @@ export interface LineClearView {
   elapsed: number;
   count: number;
   reduced: boolean;
+  blasts?: Blast[];
+  destroyed?: Blast[];
+  shifts?: Shift[];
 }
 
 interface CellFx {
@@ -453,6 +457,153 @@ function paintTextured(
   ctx.fillText(second, px + edge * 0.7, py + edge * 0.68);
 }
 
+function fuseAmount(now: number, reduced: boolean): number {
+  if (reduced) return 0.85;
+  return 0.5 + 0.5 * Math.sin(now / 80);
+}
+
+/** Boule noire, mèche et étincelle. Les couleurs ne suivent pas le thème. */
+function paintBomb(
+  ctx: CanvasRenderingContext2D,
+  px: number,
+  py: number,
+  edge: number,
+  spark: number,
+  ghost: boolean,
+): void {
+  const cx = px + edge * 0.5;
+  const cy = py + edge * 0.64;
+  const radius = edge * 0.34;
+  const tipX = px + edge * 0.7;
+  const tipY = py + edge * 0.06;
+  const hot = ghost ? 0.75 : 0.62 + 0.38 * spark;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = ghost ? 'rgba(214, 186, 148, 0.9)' : '#8d6242';
+  ctx.lineWidth = Math.max(1.7, edge * 0.09);
+  ctx.beginPath();
+  ctx.moveTo(cx + radius * 0.15, cy - radius * 0.78);
+  ctx.quadraticCurveTo(cx + edge * 0.2, py + edge * 0.28, tipX, tipY);
+  ctx.stroke();
+
+  ctx.save();
+  ctx.translate(tipX, tipY);
+  const ray = edge * (0.11 + 0.09 * spark);
+  ctx.strokeStyle = `rgba(255, 236, 180, ${hot})`;
+  ctx.lineWidth = Math.max(1, edge * 0.055);
+  for (let i = 0; i < 4; i += 1) {
+    const angle = (i / 4) * Math.PI + spark;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(angle) * ray * 0.25, Math.sin(angle) * ray * 0.25);
+    ctx.lineTo(Math.cos(angle) * ray, Math.sin(angle) * ray);
+    ctx.stroke();
+  }
+  const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, ray * 1.15);
+  glow.addColorStop(0, `rgba(255, 250, 230, ${0.95 * hot})`);
+  glow.addColorStop(0.45, `rgba(255, 168, 32, ${0.8 * hot})`);
+  glow.addColorStop(1, 'rgba(255, 70, 0, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, ray * 1.15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  if (ghost) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(236, 236, 245, 0.9)';
+    ctx.lineWidth = Math.max(1.4, edge * 0.07);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  const body = ctx.createRadialGradient(cx - radius * 0.38, cy - radius * 0.42, radius * 0.08, cx, cy, radius);
+  body.addColorStop(0, '#5e5e6a');
+  body.addColorStop(0.4, '#141418');
+  body.addColorStop(1, '#050506');
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fillStyle = body;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1, edge * 0.045);
+  ctx.strokeStyle = '#000000';
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+  ctx.beginPath();
+  ctx.ellipse(cx - radius * 0.32, cy - radius * 0.32, radius * 0.26, radius * 0.15, -0.7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawBombAt(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  now: number,
+  reduced: boolean,
+  ghost: boolean,
+  fx?: CellFx,
+): void {
+  const inset = Math.max(1, size * 0.08);
+  const px = x * size + inset;
+  const py = y * size + inset;
+  const edge = size - inset * 2;
+  ctx.save();
+  if (fx?.alpha !== undefined) ctx.globalAlpha = fx.alpha;
+  if (fx?.scale && fx.scale !== 1) {
+    const cx = x * size + size / 2;
+    const cy = y * size + size / 2;
+    ctx.translate(cx, cy);
+    ctx.scale(fx.scale, fx.scale);
+    ctx.translate(-cx, -cy);
+  }
+  paintBomb(ctx, px, py, edge, fuseAmount(now, reduced), ghost);
+  ctx.restore();
+}
+
+function paintGridMino(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  id: Mino,
+  theme: Theme,
+  now: number,
+  reduced: boolean,
+  fx?: CellFx,
+): void {
+  if (id === BOMB) {
+    drawBombAt(ctx, x, y, size, now, reduced, false, fx);
+    return;
+  }
+  drawCell(ctx, x, y, size, theme.colors[id], 'solid', theme, fx);
+}
+
+function drawPiece(
+  ctx: CanvasRenderingContext2D,
+  piece: Piece,
+  size: number,
+  theme: Theme,
+  mode: 'solid' | 'ghost' | 'active',
+  now: number,
+  reduced: boolean,
+): void {
+  for (const block of cellsOf(piece)) {
+    if (block.x < 0 || block.x >= COLS || block.y < 0 || block.y >= ROWS) continue;
+    if (piece.id === BOMB) {
+      drawBombAt(ctx, block.x, block.y, size, now, reduced, mode === 'ghost');
+      continue;
+    }
+    drawCell(ctx, block.x, block.y, size, theme.colors[piece.id], mode, theme);
+  }
+}
+
+const SPARK_COLORS = ['#fff7d6', '#ffe14a', '#ff9f43', '#ff5b3a', '#ffffff'];
+
 function drawCell(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -478,20 +629,6 @@ function drawCell(
   }
   paintBlock(ctx, px, py, edge, color, mode, theme, fx, x * 13 + y * 29);
   ctx.restore();
-}
-
-function drawBlocks(
-  ctx: CanvasRenderingContext2D,
-  cells: Point[],
-  cell: number,
-  color: string,
-  mode: 'solid' | 'ghost' | 'active',
-  theme: Theme,
-): void {
-  for (const block of cells) {
-    if (block.x < 0 || block.x >= COLS || block.y < 0 || block.y >= ROWS) continue;
-    drawCell(ctx, block.x, block.y, cell, color, mode, theme);
-  }
 }
 
 function dropByRow(rows: number[]): number[] {
@@ -540,13 +677,17 @@ export function drawBoard(
   flash: number,
   clear: LineClearView | null,
   theme: Theme,
+  now = 0,
+  reduced = false,
 ): void {
   const ctx = prepare(canvas);
   if (!ctx) return;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   const cell = width / COLS;
-  const pose = clear ? lineClearPose(clear.elapsed, clear.count, clear.reduced) : null;
+  const blasts = clear?.blasts ?? [];
+  const explosion = blasts.length > 0;
+  const pose = clear ? lineClearPose(clear.elapsed, clear.count, clear.reduced, explosion) : null;
   const animating = Boolean(clear && pose && pose.phase !== 'done');
   const grid = animating && clear ? clear.grid : game.grid;
 
@@ -567,30 +708,53 @@ export function drawBoard(
     }
   }
 
+  const shake = explosion && clear ? explosionShake(clear.elapsed, reduced || clear.reduced) : { x: 0, y: 0 };
   ctx.save();
   if (animating && clear && pose?.tetris && pose.phase === 'flash') {
     const kick = Math.sin(clear.elapsed * 0.11) * Math.min(3, cell * 0.16);
-    ctx.translate(kick, 0);
+    ctx.translate(kick + shake.x, shake.y);
+  } else if (shake.x !== 0 || shake.y !== 0) {
+    ctx.translate(shake.x, shake.y);
   }
 
   if (animating && clear && pose) paintClearWash(ctx, clear.rows, cell, width, pose, theme.clear);
 
   const clearing = animating && clear ? new Set(clear.rows) : null;
-  const drops = animating && clear && pose?.phase === 'fall' ? dropByRow(clear.rows) : null;
+  const drops = animating && clear && pose?.phase === 'fall' && !explosion ? dropByRow(clear.rows) : null;
+  const destroyed = new Set((clear?.destroyed ?? []).map((block) => `${block.x},${block.y}`));
+  const shiftTo = new Map((clear?.shifts ?? []).map((shift) => [`${shift.x},${shift.from}`, shift.to]));
 
   for (let y = 0; y < ROWS; y += 1) {
     const row = grid[y];
     if (!row) continue;
     const isClearing = clearing?.has(y) ?? false;
     if (isClearing && pose?.phase === 'fall') continue;
-    const drawY = drops ? y + (drops[y] ?? 0) * pose!.fall : y;
     for (let x = 0; x < COLS; x += 1) {
       const id = row[x];
       if (!id) continue;
+      const blasted = destroyed.has(`${x},${y}`);
+      if (blasted && pose?.phase === 'fall') continue;
+      let drawY = y;
+      if (drops) drawY = y + (drops[y] ?? 0) * pose!.fall;
+      else if (explosion && pose?.phase === 'fall') {
+        const to = shiftTo.get(`${x},${y}`) ?? y;
+        drawY = y + (to - y) * pose.fall;
+      }
+      if (blasted && pose?.phase === 'sweep') {
+        const visibility = 1 - pose.sweep;
+        if (visibility <= 0.02) continue;
+        paintGridMino(ctx, x, drawY, cell, id, theme, now, reduced, {
+          alpha: visibility,
+          scale: 1 + pose.sweep * 0.5,
+          hot: 1,
+          glow: 1,
+        });
+        continue;
+      }
       if (isClearing && pose?.phase === 'sweep') {
         const visibility = clearCellVisibility(x, COLS, pose);
         if (visibility <= 0.02) continue;
-        drawCell(ctx, x, drawY, cell, theme.colors[id], 'solid', theme, {
+        paintGridMino(ctx, x, drawY, cell, id, theme, now, reduced, {
           hot: Math.min(1, pose.flash + (1 - visibility) * 0.85),
           alpha: visibility,
           scale: pose.tetris ? 1 + (1 - visibility) * 0.12 : 1,
@@ -599,14 +763,51 @@ export function drawBoard(
         continue;
       }
       if (isClearing && pose?.phase === 'flash') {
-        drawCell(ctx, x, drawY, cell, theme.colors[id], 'solid', theme, {
+        paintGridMino(ctx, x, drawY, cell, id, theme, now, reduced, {
           hot: pose.flash,
           scale: 1 + pose.flash * (pose.tetris ? 0.06 : 0.02),
           glow: pose.tetris ? pose.flash : pose.flash * 0.4,
         });
         continue;
       }
-      drawCell(ctx, x, drawY, cell, theme.colors[id], 'solid', theme);
+      paintGridMino(ctx, x, drawY, cell, id, theme, now, reduced);
+    }
+  }
+
+  if (explosion && clear) {
+    const burst = explosionFlash(clear.elapsed, reduced || clear.reduced);
+    const sparks = explosionSparks(clear.elapsed, reduced || clear.reduced);
+    for (const blast of blasts) {
+      const cx = (blast.x + 0.5) * cell;
+      const cy = (blast.y + 0.5) * cell;
+      if (burst > 0.02) {
+        const radius = cell * (1.25 + burst * 2.7);
+        const glow = ctx.createRadialGradient(cx, cy, cell * 0.15, cx, cy, radius);
+        glow.addColorStop(0, `rgba(255, 248, 220, ${0.92 * burst})`);
+        glow.addColorStop(0.38, `rgba(255, 148, 36, ${0.5 * burst})`);
+        glow.addColorStop(1, 'rgba(255, 50, 0, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      for (const spark of sparks) {
+        const color = SPARK_COLORS[Math.min(SPARK_COLORS.length - 1, Math.round(spark.heat * (SPARK_COLORS.length - 1)))] ?? '#fff7d6';
+        ctx.fillStyle = colorAlpha(color, spark.alpha);
+        ctx.beginPath();
+        ctx.arc(
+          cx + spark.dx * cell,
+          cy + spark.dy * cell,
+          Math.max(1.4, spark.radius * cell),
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
+    }
+    if (burst > 0.02) {
+      ctx.fillStyle = `rgba(255, 236, 200, ${0.14 * burst})`;
+      ctx.fillRect(-8, -8, width + 16, height + 16);
     }
   }
 
@@ -625,8 +826,8 @@ export function drawBoard(
 
   if (!animating && game.current && game.status !== 'ready') {
     const ghost = game.visibleGhost();
-    if (ghost) drawBlocks(ctx, cellsOf(ghost), cell, theme.colors[game.current.id], 'ghost', theme);
-    drawBlocks(ctx, cellsOf(game.current), cell, theme.colors[game.current.id], 'active', theme);
+    if (ghost) drawPiece(ctx, ghost, cell, theme, 'ghost', now, reduced);
+    drawPiece(ctx, game.current, cell, theme, 'active', now, reduced);
   }
 
   if (!animating && flash > 0) {
@@ -641,14 +842,31 @@ function pieceCells(id: PieceId): Point[] {
 
 function drawCenteredPiece(
   ctx: CanvasRenderingContext2D,
-  id: PieceId,
+  id: Mino,
   originX: number,
   originY: number,
   slotW: number,
   slotH: number,
   alpha: number,
   theme: Theme,
+  now = 0,
+  reduced = false,
 ): void {
+  if (id === BOMB) {
+    const edge = Math.min(slotW, slotH) * 0.66;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    paintBomb(
+      ctx,
+      originX + (slotW - edge) / 2,
+      originY + (slotH - edge) / 2,
+      edge,
+      fuseAmount(now, reduced),
+      false,
+    );
+    ctx.restore();
+    return;
+  }
   const cells = pieceCells(id);
   let minX = Infinity;
   let minY = Infinity;
@@ -707,7 +925,14 @@ export function drawThemePreview(canvas: HTMLCanvasElement, theme: Theme): void 
   });
 }
 
-export function drawHold(canvas: HTMLCanvasElement, id: PieceId | null, dimmed: boolean, theme: Theme): void {
+export function drawHold(
+  canvas: HTMLCanvasElement,
+  id: Mino | null,
+  dimmed: boolean,
+  theme: Theme,
+  now = 0,
+  reduced = false,
+): void {
   const ctx = prepare(canvas);
   if (!ctx) return;
   const width = canvas.clientWidth;
@@ -725,10 +950,16 @@ export function drawHold(canvas: HTMLCanvasElement, id: PieceId | null, dimmed: 
     ctx.setLineDash([]);
     return;
   }
-  drawCenteredPiece(ctx, id, 0, 0, width, height, dimmed ? 0.35 : 1, theme);
+  drawCenteredPiece(ctx, id, 0, 0, width, height, dimmed ? 0.35 : 1, theme, now, reduced);
 }
 
-export function drawNext(canvas: HTMLCanvasElement, ids: PieceId[], theme: Theme): void {
+export function drawNext(
+  canvas: HTMLCanvasElement,
+  ids: Mino[],
+  theme: Theme,
+  now = 0,
+  reduced = false,
+): void {
   const ctx = prepare(canvas);
   if (!ctx) return;
   const width = canvas.clientWidth;
@@ -743,7 +974,7 @@ export function drawNext(canvas: HTMLCanvasElement, ids: PieceId[], theme: Theme
         ctx.fillStyle = 'rgba(255,255,255,0.06)';
         ctx.fillRect(index * slotW, 8, 1, height - 16);
       }
-      drawCenteredPiece(ctx, id, index * slotW, 0, slotW, height, 1, theme);
+      drawCenteredPiece(ctx, id, index * slotW, 0, slotW, height, 1, theme, now, reduced);
     });
     return;
   }
@@ -753,6 +984,6 @@ export function drawNext(canvas: HTMLCanvasElement, ids: PieceId[], theme: Theme
       ctx.fillStyle = 'rgba(255,255,255,0.06)';
       ctx.fillRect(10, index * slotH, width - 20, 1);
     }
-    drawCenteredPiece(ctx, id, 0, index * slotH, width, slotH, 1, theme);
+    drawCenteredPiece(ctx, id, 0, index * slotH, width, slotH, 1, theme, now, reduced);
   });
 }

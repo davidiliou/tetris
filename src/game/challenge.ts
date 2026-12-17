@@ -1,6 +1,6 @@
 import { mulberry32 } from './bag';
 import { emptyGrid } from './board';
-import { PIECE_IDS, COLS, ROWS, type Grid, type PieceId } from './types';
+import { PIECE_IDS, COLS, ROWS, type Grid, type Mino } from './types';
 
 export interface ChallengeLevel {
   level: number;
@@ -226,7 +226,7 @@ export function garbageRows(grid: Grid): number[] {
   return rows;
 }
 
-export function holeCount(row: readonly (PieceId | null)[] | undefined): number {
+export function holeCount(row: readonly (Mino | null)[] | undefined): number {
   if (!row) return 0;
   return row.filter((cell) => cell === null).length;
 }

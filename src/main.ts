@@ -32,6 +32,7 @@ import {
   type DifficultyId,
 } from './game/difficulty';
 import { Game } from './game/engine';
+import type { Blast, Shift } from './game/bomb';
 import { lineClearDuration } from './game/lineClear';
 import {
   THEME_FADE_MS,
@@ -192,6 +193,9 @@ interface ClearAnim {
   grid: Grid;
   count: number;
   started: number;
+  blasts: Blast[];
+  destroyed: Blast[];
+  shifts: Shift[];
 }
 
 let clearAnim: ClearAnim | null = null;
@@ -603,12 +607,16 @@ function clearView(now: number): LineClearView | null {
     elapsed: now - clearAnim.started,
     count: clearAnim.count,
     reduced: reducedMotion,
+    blasts: clearAnim.blasts,
+    destroyed: clearAnim.destroyed,
+    shifts: clearAnim.shifts,
   };
 }
 
 function settleClear(now: number): void {
   if (!clearAnim) return;
-  if (now - clearAnim.started < lineClearDuration(reducedMotion).total) return;
+  const explosion = clearAnim.blasts.length > 0;
+  if (now - clearAnim.started < lineClearDuration(reducedMotion, explosion).total) return;
   const cleared = clearAnim.count;
   clearAnim = null;
   const nextTheme = themeAfterClear(activeThemeId, cleared, randomThemes);
@@ -623,9 +631,9 @@ function paint(now: number): void {
   const theme = visualTheme(now);
   applyChrome(theme);
   layoutBoard();
-  drawBoard(board, game, flash, clearView(now), theme);
-  drawHold(holdCanvas, game.hold, game.holdLocked, theme);
-  drawNext(nextCanvas, game.upcoming, theme);
+  drawBoard(board, game, flash, clearView(now), theme, now, reducedMotion);
+  drawHold(holdCanvas, game.hold, game.holdLocked, theme, now, reducedMotion);
+  drawNext(nextCanvas, game.upcoming, theme, now, reducedMotion);
 }
 
 function apply(step: StepResult, before: number): void {
@@ -639,14 +647,20 @@ function apply(step: StepResult, before: number): void {
       grid: game.clearSnapshot.grid.map((row) => row.slice()),
       count: step.cleared,
       started: performance.now(),
+      blasts: game.clearSnapshot.blasts.slice(),
+      destroyed: game.clearSnapshot.destroyed.slice(),
+      shifts: game.clearSnapshot.shifts.slice(),
     };
   }
   if (step.cleared > 0) {
     const gained = game.score - before;
     const name = LINE_NAMES[step.cleared] ?? 'Lignes';
-    showBanner(`${name}  +${format(gained)}`);
+    const exploded = (game.clearSnapshot?.blasts.length ?? 0) > 0;
+    showBanner(`${exploded ? `${name} · explosion` : name}  +${format(gained)}`);
     const noun = step.cleared > 1 ? 'lignes' : 'ligne';
-    live.textContent = `${name}, ${step.cleared} ${noun}. Score ${format(game.score)}.`;
+    live.textContent = exploded
+      ? `${name}, explosion. Score ${format(game.score)}.`
+      : `${name}, ${step.cleared} ${noun}. Score ${format(game.score)}.`;
     if (mode === 'classic' && game.progressive && game.level > shownLevel) scheduleLevelBanner(game.level);
   }
   shownLevel = game.level;

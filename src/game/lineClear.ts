@@ -1,6 +1,8 @@
 export const CLEAR_FLASH_MS = 140;
 export const CLEAR_SWEEP_MS = 220;
 export const CLEAR_FALL_MS = 110;
+/** Chute un peu plus longue quand une bombe a ouvert des trous. */
+export const EXPLOSION_FALL_MS = 280;
 export const LINE_CLEAR_EFFECT_MS = CLEAR_FLASH_MS + CLEAR_SWEEP_MS;
 export const LINE_CLEAR_TOTAL_MS = LINE_CLEAR_EFFECT_MS + CLEAR_FALL_MS;
 
@@ -19,9 +21,10 @@ export interface LineClearPose {
 
 const REDUCED_MS = 120;
 
-export function lineClearDuration(reduced = false): { effect: number; total: number } {
+export function lineClearDuration(reduced = false, explosion = false): { effect: number; total: number } {
   if (reduced) return { effect: REDUCED_MS, total: REDUCED_MS };
-  return { effect: LINE_CLEAR_EFFECT_MS, total: LINE_CLEAR_TOTAL_MS };
+  const fall = explosion ? EXPLOSION_FALL_MS : CLEAR_FALL_MS;
+  return { effect: LINE_CLEAR_EFFECT_MS, total: LINE_CLEAR_EFFECT_MS + fall };
 }
 
 function easeInOut(t: number): number {
@@ -29,17 +32,23 @@ function easeInOut(t: number): number {
 }
 
 /** Pose visuelle d'un effacement. L'effet dure 360 ms, puis la pile tombe. */
-export function lineClearPose(elapsedMs: number, count: number, reduced = false): LineClearPose {
+export function lineClearPose(
+  elapsedMs: number,
+  count: number,
+  reduced = false,
+  explosion = false,
+): LineClearPose {
   const tetris = count >= 4;
   const done: LineClearPose = { phase: 'done', flash: 0, sweep: 1, fall: 1, tetris };
   if (count <= 0) return done;
+  const timing = lineClearDuration(reduced, explosion);
   if (reduced) {
-    if (elapsedMs >= REDUCED_MS) return done;
+    if (elapsedMs >= timing.total) return done;
     return { phase: 'flash', flash: 1, sweep: 0, fall: 0, tetris };
   }
 
   const elapsed = Math.max(0, elapsedMs);
-  if (elapsed >= LINE_CLEAR_TOTAL_MS) return done;
+  if (elapsed >= timing.total) return done;
 
   if (elapsed < CLEAR_FLASH_MS) {
     const u = elapsed / CLEAR_FLASH_MS;
@@ -54,7 +63,7 @@ export function lineClearPose(elapsedMs: number, count: number, reduced = false)
     };
   }
 
-  if (elapsed < LINE_CLEAR_EFFECT_MS) {
+  if (elapsed < timing.effect) {
     const u = (elapsed - CLEAR_FLASH_MS) / CLEAR_SWEEP_MS;
     return {
       phase: 'sweep',
@@ -65,7 +74,8 @@ export function lineClearPose(elapsedMs: number, count: number, reduced = false)
     };
   }
 
-  const u = (elapsed - LINE_CLEAR_EFFECT_MS) / CLEAR_FALL_MS;
+  const fallMs = timing.total - timing.effect;
+  const u = (elapsed - timing.effect) / fallMs;
   return { phase: 'fall', flash: 0, sweep: 1, fall: 1 - (1 - u) ** 3, tetris };
 }
 
