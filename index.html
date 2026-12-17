@@ -26,11 +26,25 @@
     </style>
   </head>
   <body>
-    <section class="home" id="home" aria-labelledby="home-title">
+    <section class="title-screen" id="title" aria-labelledby="title-heading">
+      <div class="title-fall" id="title-fall" aria-hidden="true"></div>
+      <div class="title-center">
+        <p class="eyebrow">Grille 10×20</p>
+        <h1 id="title-heading" class="title-logo" aria-label="Tetris"></h1>
+        <button id="title-play" class="primary title-play" type="button">Jouer</button>
+        <p class="title-hint">Entrée ou Espace</p>
+      </div>
+    </section>
+
+    <section class="home" id="home" aria-labelledby="home-title" hidden>
       <div class="home-scroll">
         <header class="home-brand">
           <p class="eyebrow">Grille 10×20</p>
-          <h1 id="home-title">Tetris</h1>
+          <h1 id="home-title">
+            <button type="button" id="back-title" class="home-title-button" aria-label="Tetris, revenir à l’écran titre">
+              Tetris
+            </button>
+          </h1>
           <p id="home-lead">Choisis une difficulté et un thème, puis joue.</p>
           <p id="home-best" class="home-best"></p>
         </header>
@@ -71,7 +85,7 @@
       </div>
     </section>
 
-    <div class="app" id="app">
+    <div class="app" id="app" aria-hidden="true">
       <header class="topbar">
         <div class="brand">
           <div class="logo" aria-hidden="true">

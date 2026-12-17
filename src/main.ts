@@ -47,6 +47,7 @@ import {
 import { PIECE_IDS, type Grid, type StepResult } from './game/types';
 import { attachInput } from './input';
 import { drawBoard, drawHold, drawNext, drawThemePreview, type LineClearView } from './ui/draw';
+import { navigate, renderTitleFall, renderTitleLogo, type Place } from './ui/title';
 
 const LEGACY_BEST_KEY = 'tetris.meilleur-score';
 const BESTS_KEY = 'tetris.meilleurs';
@@ -161,6 +162,7 @@ function suggestedLevel(value: ChallengeProgress): number {
 }
 
 const game = new Game();
+let place: Place = 'title';
 let selectedThemeId = loadStoredTheme();
 let activeThemeId = selectedThemeId;
 let randomThemes = loadStoredRandom();
@@ -225,6 +227,11 @@ const action = must<HTMLButtonElement>('overlay-action');
 const nextButton = must<HTMLButtonElement>('overlay-next');
 const homeButton = must<HTMLButtonElement>('overlay-home');
 const home = must<HTMLElement>('home');
+const titleScreen = must<HTMLElement>('title');
+const titleLogo = must<HTMLElement>('title-heading');
+const titleFall = must<HTMLElement>('title-fall');
+const titlePlay = must<HTMLButtonElement>('title-play');
+const backTitle = must<HTMLButtonElement>('back-title');
 const homeLead = must<HTMLElement>('home-lead');
 const tabClassic = must<HTMLButtonElement>('tab-classic');
 const tabChallenge = must<HTMLButtonElement>('tab-challenge');
@@ -547,8 +554,29 @@ function setHomeMode(next: 'classic' | 'challenge'): void {
   updateHomeMode();
 }
 
+function showTitle(): void {
+  const next = navigate(place, 'back');
+  if (next === place) return;
+  place = next;
+  titleScreen.hidden = false;
+  home.hidden = true;
+  app.setAttribute('aria-hidden', 'true');
+  live.textContent = 'Écran titre.';
+  titlePlay.focus();
+}
+
+function openMenu(): void {
+  const next = navigate(place, 'play');
+  if (next === place) return;
+  place = next;
+  titleScreen.hidden = true;
+  showHome(false);
+  live.textContent = 'Choix du mode.';
+}
+
 function showHome(focusPlay = false): void {
   home.hidden = false;
+  titleScreen.hidden = true;
   app.setAttribute('aria-hidden', 'true');
   applyChrome(themeById(selectedThemeId));
   selectedChallenge = suggestedLevel(progress);
@@ -704,6 +732,8 @@ function presentCountdown(label: string): void {
 }
 
 function beginSession(): void {
+  const next = navigate(place, 'start');
+  if (next !== place) place = next;
   clearLevelBanner();
   bestAtStart = bests[activeDifficulty];
   activeThemeId = selectedThemeId;
@@ -759,12 +789,15 @@ function playFromHome(): void {
 function goHome(): void {
   if (clearing()) return;
   if (game.status === 'running' || game.status === 'paused') return;
+  const next = navigate(place, 'home');
+  if (next !== 'menu') return;
+  place = next;
   input.reset();
   hideOverlay();
   activeThemeId = selectedThemeId;
   themeFade = null;
   showHome(true);
-  live.textContent = 'Écran d’accueil.';
+  live.textContent = 'Choix du mode.';
 }
 
 function togglePause(): void {
@@ -792,6 +825,10 @@ function playNext(): void {
 
 function confirm(): void {
   if (clearing() || countingDown()) return;
+  if (place === 'title') {
+    openMenu();
+    return;
+  }
   if (game.status === 'paused') {
     togglePause();
     return;
@@ -895,6 +932,10 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
 }
 
+titlePlay.addEventListener('click', () => openMenu());
+backTitle.addEventListener('click', () => showTitle());
+renderTitleLogo(titleLogo);
+renderTitleFall(titleFall);
 refresh();
-showHome(false);
+titlePlay.focus();
 requestAnimationFrame(frame);
