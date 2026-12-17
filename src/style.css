@@ -384,6 +384,92 @@ kbd {
   opacity: 1;
 }
 
+.well {
+  container-type: size;
+}
+
+.countdown {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  --countdown: #ffffff;
+  --countdown-glow: #45e0ff;
+  --countdown-ms: 1000ms;
+}
+
+.countdown[hidden] {
+  display: none !important;
+}
+
+.countdown.is-go {
+  --countdown-ms: 600ms;
+}
+
+.countdown-label {
+  margin: 0;
+  font-size: clamp(4.2rem, 46cqmin, 7.6rem);
+  font-weight: 800;
+  line-height: 0.9;
+  letter-spacing: -0.045em;
+  color: transparent;
+  background: linear-gradient(180deg, var(--countdown) 18%, var(--countdown-glow) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45));
+  text-shadow: none;
+}
+
+.countdown-label.pop {
+  animation: countdown-pop var(--countdown-ms) cubic-bezier(0.16, 0.84, 0.32, 1) both;
+}
+
+.countdown[data-style='pixel'] .countdown-label,
+.countdown[data-style='code'] .countdown-label {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  font-size: clamp(3.4rem, 38cqmin, 6.2rem);
+}
+
+.countdown[data-style='neon'] .countdown-label,
+.countdown[data-style='crystal'] .countdown-label,
+.countdown[data-style='code'] .countdown-label {
+  filter:
+    drop-shadow(0 0 12px var(--countdown-glow))
+    drop-shadow(0 0 28px var(--countdown-glow));
+}
+
+.countdown[data-style='magma'] .countdown-label {
+  filter:
+    drop-shadow(0 0 14px var(--countdown-glow))
+    drop-shadow(0 12px 22px #ff2a00);
+}
+
+.countdown[data-style='water'] .countdown-label,
+.countdown[data-style='frost'] .countdown-label {
+  filter: drop-shadow(0 0 16px var(--countdown-glow));
+}
+
+.countdown[data-style='festive'] .countdown-label,
+.countdown[data-style='candy'] .countdown-label {
+  filter: drop-shadow(0 8px 0 rgba(0, 0, 0, 0.18));
+}
+
+.is-counting .touch-controls {
+  opacity: 0.38;
+  pointer-events: none;
+}
+
+@keyframes countdown-pop {
+  0% { opacity: 0; transform: scale(1.55); }
+  18% { opacity: 1; transform: scale(1); }
+  68% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0.78); }
+}
+
 @keyframes rise {
   0% { opacity: 0; transform: translate(-50%, 16px); }
   18% { opacity: 1; transform: translate(-50%, 0); }
@@ -1033,5 +1119,11 @@ kbd {
   .banner.show {
     animation: none;
     opacity: 1;
+  }
+
+  .countdown-label.pop {
+    animation: none;
+    opacity: 1;
+    transform: none;
   }
 }

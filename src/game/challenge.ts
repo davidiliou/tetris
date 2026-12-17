@@ -69,6 +69,57 @@ export function advanceClock(elapsedMs: number, durationMs: number, dtMs: number
   return Math.min(durationMs, Math.max(0, elapsedMs) + Math.max(0, dtMs));
 }
 
+/** Un chiffre par seconde, puis un GO! plus court. */
+export const COUNTDOWN_BEAT_MS = 1000;
+export const COUNTDOWN_GO_MS = 600;
+
+export const COUNTDOWN_CUES = [
+  { label: '3', ms: COUNTDOWN_BEAT_MS },
+  { label: '2', ms: COUNTDOWN_BEAT_MS },
+  { label: '1', ms: COUNTDOWN_BEAT_MS },
+  { label: 'GO!', ms: COUNTDOWN_GO_MS },
+] as const;
+
+export type CountdownLabel = (typeof COUNTDOWN_CUES)[number]['label'];
+
+export interface CountdownState {
+  label: CountdownLabel | null;
+  /** 0 à l’apparition du mot, 1 à la fin de son animation. */
+  progress: number;
+  /** Le chrono du défi ne court qu’une fois le GO! terminé. */
+  clockRunning: boolean;
+}
+
+export function countdownDuration(): number {
+  return COUNTDOWN_CUES.reduce((total, cue) => total + cue.ms, 0);
+}
+
+export function countdownAt(elapsedMs: number): CountdownState {
+  const elapsed = Math.max(0, elapsedMs);
+  let cursor = 0;
+  for (const cue of COUNTDOWN_CUES) {
+    if (elapsed < cursor + cue.ms) {
+      return {
+        label: cue.label,
+        progress: (elapsed - cursor) / cue.ms,
+        clockRunning: false,
+      };
+    }
+    cursor += cue.ms;
+  }
+  return { label: null, progress: 1, clockRunning: true };
+}
+
+/** Avance le chrono du défi seulement après le GO!. */
+export function elapsedAfterCountdown(
+  countdownMs: number,
+  frameMs: number,
+  durationMs: number,
+  alreadyElapsed = 0,
+): number {
+  return advanceClock(alreadyElapsed, durationMs, frameMs, !countdownAt(countdownMs).clockRunning);
+}
+
 export function remainingMs(elapsedMs: number, durationMs: number): number {
   return Math.max(0, durationMs - elapsedMs);
 }

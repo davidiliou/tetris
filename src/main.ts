@@ -5,6 +5,8 @@ import {
   challengeByLevel,
   challengeGrid,
   challengeVerdict,
+  countdownAt,
+  countdownDuration,
   describeDuration,
   emptyProgress,
   formatClock,
@@ -136,6 +138,8 @@ let mode: 'classic' | 'challenge' = 'classic';
 let selectedChallenge = suggestedLevel(progress);
 let challengeLevel = 1;
 let challengeElapsed = 0;
+let countdownStarted: number | null = null;
+let shownCue = '';
 let challengeDuration = 60_000;
 let challengeResult: 'won' | 'lost' | null = null;
 let best = loadBest();
@@ -198,6 +202,8 @@ const app = must<HTMLElement>('app');
 const touch = must<HTMLElement>('touch');
 const live = must<HTMLElement>('live');
 const bestPill = must<HTMLElement>('best-pill');
+const countdown = must<HTMLElement>('countdown');
+const countdownLabel = must<HTMLElement>('countdown-label');
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -220,7 +226,8 @@ function refresh(): void {
   linesEl.textContent = format(game.lines);
   homeBest.textContent = best > 0 ? `Meilleur score ${format(best)}` : '';
   const playing = game.status === 'running' || game.status === 'paused';
-  pauseButton.disabled = !playing;
+  pauseButton.disabled = !playing || countingDown();
+  app.classList.toggle('is-counting', countingDown());
   pauseButton.textContent = game.status === 'paused' ? 'Reprendre' : 'Pause';
   const challenge = mode === 'challenge';
   bestPill.classList.toggle('is-timer', challenge);
@@ -256,6 +263,9 @@ function applyChrome(theme: Theme): void {
   const root = document.documentElement;
   for (const id of PIECE_IDS) root.style.setProperty(`--c-${id.toLowerCase()}`, theme.colors[id]);
   root.style.setProperty('--well', theme.background[1]);
+  countdown.dataset.style = theme.style;
+  countdown.style.setProperty('--countdown', theme.clear);
+  countdown.style.setProperty('--countdown-glow', theme.colors.I);
 }
 
 function visualTheme(now: number): Theme {
@@ -544,6 +554,32 @@ function run(actionFn: () => StepResult): void {
   apply(actionFn(), before);
 }
 
+function countingDown(now = performance.now()): boolean {
+  if (countdownStarted === null) return false;
+  return !countdownAt(now - countdownStarted).clockRunning;
+}
+
+function hideCountdown(): void {
+  countdown.hidden = true;
+  countdown.setAttribute('aria-hidden', 'true');
+  countdown.classList.remove('is-go');
+  shownCue = '';
+  app.classList.remove('is-counting');
+}
+
+function presentCountdown(label: string): void {
+  countdown.hidden = false;
+  countdown.setAttribute('aria-hidden', 'true');
+  countdown.classList.toggle('is-go', label === 'GO!');
+  if (shownCue === label) return;
+  shownCue = label;
+  countdownLabel.textContent = label;
+  countdownLabel.classList.remove('pop');
+  void countdownLabel.offsetWidth;
+  countdownLabel.classList.add('pop');
+  live.textContent = label === 'GO!' ? 'Go !' : label;
+}
+
 function beginSession(): void {
   bestAtStart = best;
   activeThemeId = selectedThemeId;
@@ -552,6 +588,8 @@ function beginSession(): void {
   gravityAcc = 0;
   flash = 0;
   challengeResult = null;
+  countdownStarted = null;
+  hideCountdown();
   input.reset();
   hideOverlay();
   hideHome();
@@ -576,12 +614,14 @@ function startChallenge(level: number): void {
   challengeDuration = spec.seconds * 1000;
   beginSession();
   game.start({ level: spec.speed, grid: challengeGrid(level), fixedSpeed: true });
-  refresh();
   if (game.status === 'over') {
+    refresh();
     finishChallenge('lost');
     return;
   }
-  live.textContent = `Défi ${level}. ${describeDuration(spec.seconds)} à la vitesse ${spec.speed}.`;
+  countdownStarted = performance.now();
+  presentCountdown('3');
+  refresh();
 }
 
 function playFromHome(): void {
@@ -601,7 +641,7 @@ function goHome(): void {
 }
 
 function togglePause(): void {
-  if (clearing()) return;
+  if (clearing() || countingDown()) return;
   if (game.status !== 'running' && game.status !== 'paused') return;
   game.togglePause();
   input.reset();
@@ -624,7 +664,7 @@ function playNext(): void {
 }
 
 function confirm(): void {
-  if (clearing()) return;
+  if (clearing() || countingDown()) return;
   if (game.status === 'paused') {
     togglePause();
     return;
@@ -661,7 +701,7 @@ const input = attachInput(
     pause: () => togglePause(),
     confirm,
   },
-  () => (clearing() ? 'paused' : game.status),
+  () => (clearing() || countingDown() ? 'paused' : game.status),
   touch,
 );
 
@@ -683,19 +723,33 @@ window.addEventListener('resize', () => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && game.status === 'running' && !clearing()) togglePause();
+  if (document.hidden && game.status === 'running' && !clearing() && !countingDown()) togglePause();
 });
 
 function frame(now: number): void {
   const dt = Math.min(100, now - lastFrame);
   lastFrame = now;
   settleClear(now);
-  if (mode === 'challenge' && challengeResult === null && game.status === 'running' && !clearing()) {
-    challengeElapsed = advanceClock(challengeElapsed, challengeDuration, dt, false);
+  let intro = false;
+  let clockDt = dt;
+  if (mode === 'challenge' && countdownStarted !== null) {
+    const into = now - countdownStarted;
+    const cue = countdownAt(into);
+    if (cue.label) {
+      presentCountdown(cue.label);
+      intro = true;
+    } else {
+      clockDt = Math.min(dt, Math.max(0, into - countdownDuration()));
+      countdownStarted = null;
+      hideCountdown();
+    }
+  }
+  if (mode === 'challenge' && challengeResult === null && game.status === 'running' && !clearing() && !intro) {
+    challengeElapsed = advanceClock(challengeElapsed, challengeDuration, clockDt, false);
     if (challengeVerdict(challengeElapsed, challengeDuration, false) === 'won') finishChallenge('won');
   }
   if (mode === 'challenge' && (game.status === 'running' || game.status === 'paused' || challengeResult)) refresh();
-  if (game.status === 'running' && !clearing()) {
+  if (game.status === 'running' && !clearing() && !intro) {
     if (input.softHeld()) gravityAcc = 0;
     else {
       gravityAcc += dt;

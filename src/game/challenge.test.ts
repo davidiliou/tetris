@@ -4,11 +4,15 @@ import { collides, emptyGrid } from './board';
 import {
   CHALLENGE_COUNT,
   CHALLENGE_LEVELS,
+  COUNTDOWN_BEAT_MS,
   advanceClock,
   challengeByLevel,
   challengeGrid,
   challengeVerdict,
+  countdownAt,
+  countdownDuration,
   describeDuration,
+  elapsedAfterCountdown,
   emptyProgress,
   formatClock,
   garbageRows,
@@ -70,6 +74,27 @@ describe('niveaux du défi', () => {
     expect(advanceClock(10, 60_000, -5, false)).toBe(10);
     expect(remainingMs(15_000, 60_000)).toBe(45_000);
     expect(remainingMs(70_000, 60_000)).toBe(0);
+  });
+
+  it('laisse le chrono à zéro pendant le décompte, puis le lance après GO!', () => {
+    const duration = 60_000;
+    expect(countdownAt(0)).toMatchObject({ label: '3', progress: 0, clockRunning: false });
+    expect(countdownAt(COUNTDOWN_BEAT_MS - 1).label).toBe('3');
+    expect(countdownAt(COUNTDOWN_BEAT_MS).label).toBe('2');
+    expect(countdownAt(COUNTDOWN_BEAT_MS * 2).label).toBe('1');
+    expect(countdownAt(COUNTDOWN_BEAT_MS * 3)).toMatchObject({ label: 'GO!', clockRunning: false });
+    expect(countdownAt(countdownDuration() - 1)).toMatchObject({ label: 'GO!', clockRunning: false });
+    expect(countdownAt(countdownDuration())).toEqual({ label: null, progress: 1, clockRunning: true });
+
+    let elapsed = 0;
+    for (let t = 0; t < countdownDuration(); t += 200) {
+      elapsed = elapsedAfterCountdown(t, 200, duration, elapsed);
+    }
+    expect(elapsed).toBe(0);
+
+    elapsed = elapsedAfterCountdown(countdownDuration(), 1000, duration, elapsed);
+    expect(elapsed).toBe(1000);
+    expect(elapsedAfterCountdown(COUNTDOWN_BEAT_MS * 2 + 400, 800, duration)).toBe(0);
   });
 
   it('donne la victoire quand le temps est écoulé, et la défaite si la pile déborde avant', () => {
