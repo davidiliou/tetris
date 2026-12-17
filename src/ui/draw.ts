@@ -219,6 +219,17 @@ function paintBlock(
   else roundPath(ctx, px, py, edge, edge, radius);
 
   if (mode === 'ghost') {
+    if (theme.style === 'grain') {
+      ctx.globalAlpha *= 0.95;
+      ctx.strokeStyle = '#140c08';
+      ctx.lineWidth = Math.max(2.8, edge * 0.16);
+      ctx.stroke();
+      ctx.strokeStyle = mixToward(color, '#f6e6c8', 0.62);
+      ctx.lineWidth = Math.max(1.6, edge * 0.08);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
     if (theme.ghost === 'soft') {
       ctx.globalAlpha *= 0.4;
       ctx.fillStyle = color;
@@ -394,10 +405,12 @@ function paintTextured(
     ctx.fillStyle = color;
     ctx.fill();
     ctx.shadowBlur = 0;
+    const [red, green, blue] = parseColor(color);
+    const tone = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
     ctx.save();
     roundPath(ctx, px, py, edge, edge, blockRadius(theme, edge));
     ctx.clip();
-    ctx.strokeStyle = 'rgba(62, 32, 14, 0.45)';
+    ctx.strokeStyle = tone > 0.55 ? 'rgba(72, 40, 16, 0.38)' : 'rgba(255, 228, 190, 0.3)';
     ctx.lineWidth = Math.max(1, edge * 0.045);
     for (let band = 0; band < 4; band += 1) {
       const y = py + edge * (0.18 + band * 0.2) + ((mark + band) % 3) - 1;
@@ -406,11 +419,16 @@ function paintTextured(
       ctx.bezierCurveTo(px + edge * 0.35, y + 1.6, px + edge * 0.7, y - 1.4, px + edge, y + 0.4);
       ctx.stroke();
     }
-    ctx.restore();
-    roundPath(ctx, px, py, edge, edge, blockRadius(theme, edge));
-    ctx.strokeStyle = 'rgba(40, 22, 10, 0.55)';
-    ctx.lineWidth = 1;
+    const bevel = Math.max(2.2, edge * 0.11);
+    const radius = blockRadius(theme, edge);
+    ctx.lineWidth = bevel;
+    ctx.strokeStyle = 'rgba(28, 14, 6, 0.9)';
+    roundPath(ctx, px + bevel * 0.35, py + bevel * 0.35, edge, edge, radius);
     ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 236, 214, 0.92)';
+    roundPath(ctx, px - bevel * 0.35, py - bevel * 0.35, edge, edge, radius);
+    ctx.stroke();
+    ctx.restore();
     return;
   }
 
@@ -528,7 +546,14 @@ function paintBomb(
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
   ctx.fillStyle = body;
   ctx.fill();
-  ctx.lineWidth = Math.max(1, edge * 0.045);
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius + Math.max(1.5, edge * 0.06), 0, Math.PI * 2);
+  ctx.lineWidth = Math.max(1.7, edge * 0.07);
+  ctx.strokeStyle = '#f0dcc0';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.lineWidth = Math.max(1, edge * 0.04);
   ctx.strokeStyle = '#000000';
   ctx.stroke();
   ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';

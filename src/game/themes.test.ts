@@ -7,6 +7,24 @@ function luminance(hex: string): number {
   const blue = value & 255;
   return (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
 }
+
+function contrastRatio(hex: string, other: string): number {
+  const linear = (channel: number) => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  const rel = (color: string) => {
+    const value = Number.parseInt(color.slice(1), 16);
+    return (
+      0.2126 * linear((value >> 16) & 255) +
+      0.7152 * linear((value >> 8) & 255) +
+      0.0722 * linear(value & 255)
+    );
+  };
+  const left = rel(hex);
+  const right = rel(other);
+  return (Math.max(left, right) + 0.05) / (Math.min(left, right) + 0.05);
+}
 import { PIECE_IDS } from './types';
 import {
   THEME_FADE_MS,
@@ -60,10 +78,22 @@ describe('thèmes de blocs', () => {
     expect(themeById('ocean').style).toBe('water');
     expect(themeById('lave').style).toBe('magma');
     expect(themeById('bois').style).toBe('grain');
+    expect(themeById('bois').background[1]).toBe('#0c0906');
     expect(themeById('glace').style).toBe('frost');
     expect(themeById('matrix').style).toBe('code');
     for (const theme of THEMES) {
       expect(luminance(theme.clear)).toBeGreaterThan(0.72);
+    }
+  });
+
+  it('sépare chaque pièce du fond par un contraste minimal', () => {
+    for (const theme of THEMES) {
+      for (const id of PIECE_IDS) {
+        for (const background of theme.background) {
+          const ratio = contrastRatio(theme.colors[id], background);
+          expect(ratio, `${theme.id} ${id} sur ${background}`).toBeGreaterThanOrEqual(3);
+        }
+      }
     }
   });
 
