@@ -42,17 +42,17 @@ describe('arrivée de la bombe', () => {
     expect(pulled).not.toContain(BOMB);
   });
 
-  it('s’insère dans l’aperçu toutes les 25 lignes, pas avant', () => {
-    expect(bombsDue(0, 24)).toBe(0);
-    expect(bombsDue(24, 25)).toBe(1);
-    expect(bombsDue(23, 27)).toBe(1);
-    expect(bombsDue(25, 49)).toBe(0);
-    expect(bombsDue(49, 50)).toBe(1);
-    expect(bombsDue(48, 52)).toBe(1);
-    expect(bombsDue(0, 50)).toBe(2);
+  it('s’insère dans l’aperçu toutes les 10 lignes, pas avant', () => {
+    expect(bombsDue(0, 9)).toBe(0);
+    expect(bombsDue(9, 10)).toBe(1);
+    expect(bombsDue(8, 12)).toBe(1);
+    expect(bombsDue(10, 19)).toBe(0);
+    expect(bombsDue(19, 20)).toBe(1);
+    expect(bombsDue(18, 22)).toBe(1);
+    expect(bombsDue(0, 20)).toBe(2);
 
     const game = fresh();
-    for (let line = 1; line <= 24; line += 1) {
+    for (let line = 1; line <= 9; line += 1) {
       clearOne(game);
       expect(game.lines).toBe(line);
       expect(game.upcoming).not.toContain(BOMB);
@@ -60,24 +60,24 @@ describe('arrivée de la bombe', () => {
     }
 
     clearOne(game);
-    expect(game.lines).toBe(25);
+    expect(game.lines).toBe(10);
     expect(game.current?.id).not.toBe(BOMB);
     expect(game.upcoming[0]).toBe(BOMB);
     expect(game.upcoming.filter((id) => id === BOMB)).toHaveLength(1);
 
     clearOne(game);
-    expect(game.lines).toBe(26);
+    expect(game.lines).toBe(11);
     expect(game.current).toMatchObject({ id: BOMB, x: BOMB_SPAWN_X, y: 0 });
     expect(game.upcoming).not.toContain(BOMB);
 
-    for (let line = 27; line <= 49; line += 1) {
+    for (let line = 12; line <= 19; line += 1) {
       clearOne(game);
       expect(game.lines).toBe(line);
       expect(game.upcoming[0]).not.toBe(BOMB);
     }
 
     clearOne(game);
-    expect(game.lines).toBe(50);
+    expect(game.lines).toBe(20);
     expect(game.current?.id).not.toBe(BOMB);
     expect(game.upcoming[0]).toBe(BOMB);
     expect(game.upcoming.filter((id) => id === BOMB)).toHaveLength(1);
@@ -86,9 +86,9 @@ describe('arrivée de la bombe', () => {
   it('compte le cumul de la partie de défi, et repart à zéro au défi suivant', () => {
     const game = fresh();
     game.start({ level: 3, fixedSpeed: true });
-    game.lines = 24;
+    game.lines = 9;
     clearOne(game);
-    expect(game.lines).toBe(25);
+    expect(game.lines).toBe(10);
     expect(game.fixedSpeed).toBe(true);
     expect(game.level).toBe(3);
     expect(game.upcoming[0]).toBe(BOMB);
@@ -253,7 +253,7 @@ describe('explosion', () => {
     expect(game.grid[18]![4]).toBeNull();
     expect(game.grid[18]![2]).toBeNull();
     expect(game.lines).toBe(1);
-    expect(BOMB_EVERY).toBe(25);
+    expect(BOMB_EVERY).toBe(10);
   });
 
   it('laisse une ligne complétée par la chute pour le verrouillage suivant', () => {

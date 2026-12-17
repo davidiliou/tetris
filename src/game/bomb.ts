@@ -2,8 +2,8 @@ import { clearLines } from './board';
 import { CLEAR_FLASH_MS, LINE_CLEAR_EFFECT_MS } from './lineClear';
 import { BOMB, COLS, ROWS, type Cell, type Grid } from './types';
 
-/** Une bombe entre dans la file toutes les 25 lignes de la partie en cours. */
-export const BOMB_EVERY = 25;
+/** Une bombe entre dans la file toutes les 10 lignes de la partie en cours. */
+export const BOMB_EVERY = 10;
 /** Deux cases de chaque côté : le carré fait 5×5, coupé par les bords. */
 export const BOMB_RADIUS = 2;
 /** Points par bloc détruit par l’explosion, encore multipliés par le niveau. */

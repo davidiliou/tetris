@@ -7,7 +7,7 @@ export const PREVIEW_COUNT = 5;
 export const PIECE_IDS = ['I', 'O', 'T', 'S', 'Z', 'J', 'L'] as const;
 
 export type PieceId = (typeof PIECE_IDS)[number];
-/** Bombe 1×1. Elle n’entre pas dans le sac : elle s’insère toutes les 25 lignes. */
+/** Bombe 1×1. Elle n’entre pas dans le sac : elle s’insère toutes les 10 lignes. */
 export const BOMB = 'B' as const;
 export type Mino = PieceId | typeof BOMB;
 export type Rotation = 0 | 1 | 2 | 3;
