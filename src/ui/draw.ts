@@ -1,9 +1,10 @@
 import { explosionFlash, explosionShake, explosionSparks, type Blast, type Shift } from '../game/bomb';
 import type { Game } from '../game/engine';
 import { clearCellVisibility, lineClearPose } from '../game/lineClear';
+import { planeExitPose, planeShotPose } from '../game/plane';
 import { SHAPES, cellsOf } from '../game/pieces';
 import type { Theme } from '../game/themes';
-import { BOMB, COLS, ROWS, type Grid, type Mino, type Piece, type PieceId } from '../game/types';
+import { BOMB, COLS, PLANE, ROWS, type Grid, type Mino, type Piece, type PieceId, type PlaneShot } from '../game/types';
 
 export interface LineClearView {
   grid: Grid;
@@ -14,6 +15,12 @@ export interface LineClearView {
   blasts?: Blast[];
   destroyed?: Blast[];
   shifts?: Shift[];
+}
+
+export interface PlaneFlightView {
+  exit: { x: number; y: number; elapsed: number } | null;
+  shots: Array<PlaneShot & { elapsed: number }>;
+  reduced: boolean;
 }
 
 interface CellFx {
@@ -481,6 +488,97 @@ function fuseAmount(now: number, reduced: boolean): number {
 }
 
 /** Boule noire, mèche et étincelle. Les couleurs ne suivent pas le thème. */
+function traceJet(ctx: CanvasRenderingContext2D): void {
+  ctx.beginPath();
+  ctx.moveTo(150, 12);
+  ctx.quadraticCurveTo(178, 20, 166, 34);
+  ctx.lineTo(184, 40);
+  ctx.quadraticCurveTo(248, 34, 286, 54);
+  ctx.quadraticCurveTo(236, 72, 172, 68);
+  ctx.lineTo(162, 80);
+  ctx.quadraticCurveTo(158, 96, 150, 96);
+  ctx.quadraticCurveTo(142, 96, 138, 80);
+  ctx.lineTo(128, 68);
+  ctx.quadraticCurveTo(64, 72, 14, 54);
+  ctx.quadraticCurveTo(52, 34, 116, 40);
+  ctx.lineTo(134, 34);
+  ctx.quadraticCurveTo(122, 20, 150, 12);
+  ctx.closePath();
+}
+
+function paintPlane(ctx: CanvasRenderingContext2D, px: number, py: number, cell: number, ghost: boolean): void {
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.scale(cell / 100, cell / 100);
+  traceJet(ctx);
+  if (ghost) {
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 14;
+    ctx.strokeStyle = '#10141c';
+    ctx.stroke();
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#f4f8ff';
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  ctx.fillStyle = '#3c92ff';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(150, 14);
+  ctx.lineTo(168, 28);
+  ctx.lineTo(156, 36);
+  ctx.lineTo(156, 78);
+  ctx.lineTo(150, 92);
+  ctx.lineTo(144, 92);
+  ctx.lineTo(144, 78);
+  ctx.lineTo(144, 36);
+  ctx.lineTo(132, 28);
+  ctx.closePath();
+  ctx.fillStyle = '#f4f7fb';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(118, 18);
+  ctx.lineTo(182, 18);
+  ctx.lineTo(166, 30);
+  ctx.lineTo(134, 30);
+  ctx.closePath();
+  ctx.fillStyle = '#d5deea';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(150, 96);
+  ctx.lineTo(160, 76);
+  ctx.lineTo(140, 76);
+  ctx.closePath();
+  ctx.fillStyle = '#ff4b3a';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(150, 50, 9, 14, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#1b2430';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(150, 46, 4, 6, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(268, 48);
+  ctx.lineTo(286, 54);
+  ctx.lineTo(262, 60);
+  ctx.closePath();
+  ctx.moveTo(32, 48);
+  ctx.lineTo(14, 54);
+  ctx.lineTo(38, 60);
+  ctx.closePath();
+  ctx.fillStyle = '#ffd15c';
+  ctx.fill();
+  traceJet(ctx);
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = '#141820';
+  ctx.stroke();
+  ctx.restore();
+}
+
 function paintBomb(
   ctx: CanvasRenderingContext2D,
   px: number,
@@ -605,6 +703,7 @@ function paintGridMino(
     drawBombAt(ctx, x, y, size, now, reduced, false, fx);
     return;
   }
+  if (id === PLANE) return;
   drawCell(ctx, x, y, size, theme.colors[id], 'solid', theme, fx);
 }
 
@@ -617,6 +716,10 @@ function drawPiece(
   now: number,
   reduced: boolean,
 ): void {
+  if (piece.id === PLANE) {
+    paintPlane(ctx, piece.x * size, piece.y * size, size, mode === 'ghost');
+    return;
+  }
   for (const block of cellsOf(piece)) {
     if (block.x < 0 || block.x >= COLS || block.y < 0 || block.y >= ROWS) continue;
     if (piece.id === BOMB) {
@@ -704,6 +807,7 @@ export function drawBoard(
   theme: Theme,
   now = 0,
   reduced = false,
+  flight: PlaneFlightView | null = null,
 ): void {
   const ctx = prepare(canvas);
   if (!ctx) return;
@@ -854,10 +958,118 @@ export function drawBoard(
     if (ghost) drawPiece(ctx, ghost, cell, theme, 'ghost', now, reduced);
     drawPiece(ctx, game.current, cell, theme, 'active', now, reduced);
   }
+  if (!animating && flight) paintFlight(ctx, flight, cell, theme, now, reduced, height);
 
   if (!animating && flash > 0) {
     ctx.fillStyle = colorAlpha(theme.clear, 0.22 * flash);
     ctx.fillRect(0, 0, width, height);
+  }
+}
+
+function paintFlight(
+  ctx: CanvasRenderingContext2D,
+  flight: PlaneFlightView,
+  cell: number,
+  theme: Theme,
+  now: number,
+  reduced: boolean,
+  height: number,
+): void {
+  for (const shot of flight.shots) {
+    const pose = planeShotPose(shot.elapsed, shot.fromY, shot.toY, flight.reduced);
+    if (!shot.hitId || shot.bomb || pose.progress > 0.84) continue;
+    const fade = pose.progress < 0.7 ? 1 : Math.max(0, 1 - (pose.progress - 0.7) / 0.14);
+    paintGridMino(ctx, shot.x, shot.toY, cell, shot.hitId, theme, now, reduced, {
+      alpha: fade,
+      scale: 1 + pose.progress * 0.08,
+    });
+  }
+
+  if (flight.exit) {
+    const pose = planeExitPose(flight.exit.elapsed, flight.reduced);
+    if (!pose.done && pose.alpha > 0.02) {
+      const px = flight.exit.x * cell;
+      const py = flight.exit.y * cell;
+      const cx = px + cell * 1.5;
+      const cy = py + cell * 0.5;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(pose.scale, pose.scale);
+      ctx.translate(-cx, -cy);
+      ctx.globalAlpha = pose.alpha;
+      paintPlane(ctx, px, py, cell, false);
+      ctx.restore();
+      if (pose.streak > 0.05) {
+        ctx.save();
+        ctx.globalAlpha = pose.streak * 0.8;
+        ctx.strokeStyle = '#f7fbff';
+        ctx.lineWidth = Math.max(1.5, cell * 0.06);
+        ctx.lineCap = 'round';
+        for (let i = 0; i < 3; i += 1) {
+          const x = cx + (i - 1) * cell * 0.7;
+          const y = py - cell * (0.15 + i * 0.08);
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x, y - cell * 0.35 * pose.streak);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  for (const shot of flight.shots) {
+    const pose = planeShotPose(shot.elapsed, shot.fromY, shot.toY, flight.reduced);
+    const noseY = (shot.fromY + 0.96) * cell;
+    const endY = shot.toY >= ROWS ? height - cell * 0.12 : (shot.toY + 0.42) * cell;
+    const x = (shot.x + 0.5) * cell;
+    const y = noseY + (endY - noseY) * pose.progress;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = '#fff6c8';
+    ctx.strokeStyle = '#1a1208';
+    ctx.lineWidth = Math.max(1.2, cell * 0.06);
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, -cell * 0.32);
+    ctx.lineTo(cell * 0.13, 0);
+    ctx.lineTo(0, cell * 0.32);
+    ctx.lineTo(-cell * 0.13, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 214, 90, 0.9)';
+    ctx.lineWidth = Math.max(1.4, cell * 0.07);
+    ctx.beginPath();
+    ctx.moveTo(0, -cell * 0.28);
+    ctx.lineTo(0, -cell * 0.72);
+    ctx.stroke();
+    ctx.restore();
+
+    if (pose.flash > 0.04 && shot.hitId) {
+      const hx = (shot.x + 0.5) * cell;
+      const hy = (shot.toY + 0.5) * cell;
+      const radius = cell * (0.35 + pose.flash * (shot.bomb ? 2.4 : 0.9));
+      const glow = ctx.createRadialGradient(hx, hy, cell * 0.05, hx, hy, radius);
+      glow.addColorStop(0, `rgba(255, 250, 230, ${0.95 * pose.flash})`);
+      glow.addColorStop(0.45, shot.bomb ? `rgba(255, 140, 32, ${0.55 * pose.flash})` : `rgba(255, 214, 90, ${0.45 * pose.flash})`);
+      glow.addColorStop(1, 'rgba(255, 80, 20, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(hx, hy, radius, 0, Math.PI * 2);
+      ctx.fill();
+      if (shot.bomb) {
+        const count = 8;
+        for (let i = 0; i < count; i += 1) {
+          const angle = (i / count) * Math.PI * 2;
+          const dist = cell * (0.25 + pose.flash * 1.35);
+          ctx.fillStyle = i % 2 === 0 ? `rgba(255, 236, 180, ${pose.flash})` : `rgba(255, 120, 40, ${pose.flash})`;
+          ctx.beginPath();
+          ctx.arc(hx + Math.cos(angle) * dist, hy + Math.sin(angle) * dist, cell * 0.08, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
   }
 }
 
@@ -877,6 +1089,16 @@ function drawCenteredPiece(
   now = 0,
   reduced = false,
 ): void {
+  if (id === PLANE) {
+    const planeCell = Math.min(slotW / 3.35, slotH / 1.2);
+    const planeW = planeCell * 3;
+    const planeH = planeCell;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    paintPlane(ctx, originX + (slotW - planeW) / 2, originY + (slotH - planeH) / 2, planeCell, false);
+    ctx.restore();
+    return;
+  }
   if (id === BOMB) {
     const edge = Math.min(slotW, slotH) * 0.66;
     ctx.save();

@@ -3,16 +3,27 @@ import { BOMB_BLOCK_POINTS, BOMB_SPAWN_X, bombsDue, resolveClear, type Blast, ty
 import { collides, emptyGrid, ghostOf, merge, tryRotate } from './board';
 import { progressiveSpeed } from './difficulty';
 import { cellsOf } from './pieces';
+import {
+  PLANE_SHOT_EVERY,
+  PLANE_SPAWN_X,
+  planeNoseColumn,
+  planeShotPoints,
+  planesDue,
+  resolvePlaneShot,
+  specialsInOrder,
+} from './plane';
 import { HARD_DROP_POINTS, SOFT_DROP_POINTS, dropInterval, levelFromLines, pointsForLines } from './scoring';
 import {
   BOMB,
   IDLE_STEP,
+  PLANE,
   PREVIEW_COUNT,
   SPAWN_X,
   SPAWN_Y,
   type Grid,
   type Mino,
   type Piece,
+  type PlaneShot,
   type Status,
   type StepResult,
 } from './types';
@@ -55,8 +66,14 @@ export class Game {
   showGhost = true;
   fixedSpeed = false;
   status: Status = 'ready';
+  /** Position de l’avion qui vient de disparaître, en attendant la pièce suivante. */
+  departure: { x: number; y: number } | null = null;
+  /** Tirs produits par la dernière descente. */
+  firedShots: PlaneShot[] = [];
 
   private readonly bag: SevenBag;
+  /** Cases descendues par l’avion en vol. Remis à zéro à chaque apparition. */
+  private planeDrops = 0;
 
   constructor(rng: () => number = Math.random) {
     this.bag = new SevenBag(rng, PREVIEW_COUNT);
@@ -97,6 +114,9 @@ export class Game {
     if (this.progressive) this.level = 1;
     this.showGhost = options.showGhost !== false;
     this.fixedSpeed = options.fixedSpeed === true;
+    this.departure = null;
+    this.firedShots = [];
+    this.planeDrops = 0;
     this.status = 'running';
     this.spawn();
   }
@@ -117,7 +137,7 @@ export class Game {
 
   rotate(): boolean {
     const piece = this.active();
-    if (!piece) return false;
+    if (!piece || piece.id === PLANE) return false;
     const next = tryRotate(this.grid, piece);
     if (!next) return false;
     this.current = next;
@@ -125,26 +145,17 @@ export class Game {
   }
 
   tick(): StepResult {
-    const piece = this.active();
-    if (!piece) return IDLE_STEP;
-    const next = { ...piece, y: piece.y + 1 };
-    if (collides(this.grid, next)) return this.lock();
-    this.current = next;
-    return IDLE_STEP;
+    return this.descend(false);
   }
 
   softDrop(): StepResult {
-    const piece = this.active();
-    if (!piece) return IDLE_STEP;
-    const next = { ...piece, y: piece.y + 1 };
-    if (collides(this.grid, next)) return this.lock();
-    this.current = next;
-    this.score += SOFT_DROP_POINTS;
-    return IDLE_STEP;
+    return this.descend(true);
   }
 
   hardDrop(): StepResult {
-    if (!this.active()) return IDLE_STEP;
+    this.firedShots = [];
+    const piece = this.active();
+    if (!piece || piece.id === PLANE) return IDLE_STEP;
     let distance = 0;
     while (this.current && this.status === 'running') {
       const next = { ...this.current, y: this.current.y + 1 };
@@ -154,6 +165,14 @@ export class Game {
     }
     this.score += distance * HARD_DROP_POINTS;
     return this.lock();
+  }
+
+  /** Fait apparaître la pièce qui suit la disparition de l’avion. */
+  resumeAfterPlane(): void {
+    if (!this.departure) return;
+    this.departure = null;
+    if (this.status !== 'running') return;
+    this.spawn();
   }
 
   holdPiece(): boolean {
@@ -176,12 +195,55 @@ export class Game {
     const piece: Piece = {
       id: nextId,
       rotation: 0,
-      x: nextId === BOMB ? BOMB_SPAWN_X : SPAWN_X,
+      x: nextId === BOMB ? BOMB_SPAWN_X : nextId === PLANE ? PLANE_SPAWN_X : SPAWN_X,
       y: SPAWN_Y,
     };
     this.current = piece;
+    this.planeDrops = 0;
     if (!fromHold) this.holdLocked = false;
     if (collides(this.grid, piece)) this.status = 'over';
+  }
+
+  private descend(soft: boolean): StepResult {
+    this.firedShots = [];
+    const piece = this.active();
+    if (!piece) return IDLE_STEP;
+    const next = { ...piece, y: piece.y + 1 };
+    if (collides(this.grid, next)) return piece.id === PLANE ? this.departPlane() : this.lock();
+    this.current = next;
+    if (soft) this.score += SOFT_DROP_POINTS;
+    if (piece.id !== PLANE) return IDLE_STEP;
+    this.planeDrops += 1;
+    if (this.planeDrops % PLANE_SHOT_EVERY !== 0) return IDLE_STEP;
+    this.firedShots = [this.firePlane()];
+    return IDLE_STEP;
+  }
+
+  private firePlane(): PlaneShot {
+    const piece = this.current;
+    if (!piece) return { x: 0, fromY: 0, toY: 0, hitId: null, bomb: false, points: 0 };
+    const column = planeNoseColumn(piece);
+    const impact = resolvePlaneShot(this.grid, column, piece.y);
+    this.grid = impact.grid;
+    const points = planeShotPoints(impact.destroyed.length, impact.bomb, this.level);
+    this.score += points;
+    return {
+      x: column,
+      fromY: piece.y,
+      toY: impact.toY,
+      hitId: impact.hitId,
+      bomb: impact.bomb,
+      points,
+    };
+  }
+
+  private departPlane(): StepResult {
+    const piece = this.current;
+    if (!piece) return IDLE_STEP;
+    this.departure = { x: piece.x, y: piece.y };
+    this.current = null;
+    this.planeDrops = 0;
+    return { cleared: 0, locked: true, departed: true };
   }
 
   private lock(): StepResult {
@@ -214,10 +276,13 @@ export class Game {
       if (!this.fixedSpeed) this.level = levelFromLines(this.lines);
       if (this.progressive) this.speed = progressiveSpeed(this.lines);
     }
-    const due = bombsDue(beforeLines, this.lines);
+    const due = specialsInOrder(bombsDue(beforeLines, this.lines), planesDue(beforeLines, this.lines));
     this.spawn();
     if (this.status === 'running') {
-      for (let i = 0; i < due; i += 1) this.bag.insert(BOMB);
+      for (let i = due.length - 1; i >= 0; i -= 1) {
+        const id = due[i];
+        if (id) this.bag.insert(id);
+      }
     }
     return { cleared: cleared.cleared, locked: true };
   }

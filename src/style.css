@@ -547,6 +547,10 @@ kbd {
   letter-spacing: 0.04em;
 }
 
+.touch-controls button:disabled {
+  opacity: 0.38;
+}
+
 .touch-controls button:active {
   transform: translateY(1px) scale(0.98);
   background: rgba(46, 56, 104, 0.95);

@@ -106,6 +106,25 @@ export function resolveClear(grid: Grid): ClearResolution {
   };
 }
 
+/**
+ * Carré 5×5 d’une bombe touchée par l’avion.
+ * Les trous restent en place : pas de gravité, et une autre bombe du carré n’explose pas.
+ */
+export function detonateBomb(grid: Grid, origin: Blast): { grid: Grid; destroyed: Blast[] } {
+  const next = grid.map((row) => row.slice());
+  const destroyed: Blast[] = [];
+  for (let y = origin.y - BOMB_RADIUS; y <= origin.y + BOMB_RADIUS; y += 1) {
+    for (let x = origin.x - BOMB_RADIUS; x <= origin.x + BOMB_RADIUS; x += 1) {
+      if (x < 0 || x >= COLS || y < 0 || y >= ROWS) continue;
+      const cell = next[y]?.[x];
+      if (!cell) continue;
+      next[y]![x] = null;
+      destroyed.push({ x, y });
+    }
+  }
+  return { grid: next, destroyed };
+}
+
 function mapKeptY(y: number, rows: readonly number[]): number | null {
   if (rows.includes(y)) return null;
   let removedAbove = 0;

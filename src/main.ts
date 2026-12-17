@@ -34,6 +34,7 @@ import {
 import { Game } from './game/engine';
 import type { Blast, Shift } from './game/bomb';
 import { lineClearDuration } from './game/lineClear';
+import { planeExitPose, planeShotPose } from './game/plane';
 import {
   THEME_FADE_MS,
   THEMES,
@@ -45,9 +46,9 @@ import {
   type Theme,
   type ThemeId,
 } from './game/themes';
-import { PIECE_IDS, type Grid, type StepResult } from './game/types';
+import { PIECE_IDS, PLANE, type Grid, type PlaneShot, type StepResult } from './game/types';
 import { attachInput } from './input';
-import { drawBoard, drawHold, drawNext, drawThemePreview, type LineClearView } from './ui/draw';
+import { drawBoard, drawHold, drawNext, drawThemePreview, type LineClearView, type PlaneFlightView } from './ui/draw';
 import { navigate, renderTitleFall, renderTitleLogo, type Place } from './ui/title';
 
 const LEGACY_BEST_KEY = 'tetris.meilleur-score';
@@ -200,6 +201,15 @@ interface ClearAnim {
 
 let clearAnim: ClearAnim | null = null;
 
+interface PlaneExitAnim {
+  x: number;
+  y: number;
+  started: number;
+}
+
+let planeExit: PlaneExitAnim | null = null;
+let shotAnims: Array<PlaneShot & { started: number }> = [];
+
 interface ThemeFade {
   from: Theme;
   to: Theme;
@@ -292,6 +302,10 @@ function refresh(): void {
   pauseButton.disabled = !playing || countingDown();
   app.classList.toggle('is-counting', countingDown());
   pauseButton.textContent = game.status === 'paused' ? 'Reprendre' : 'Pause';
+  const flying = game.current?.id === PLANE;
+  touch.querySelectorAll<HTMLButtonElement>('[data-action="hard"], [data-action="rotate"]').forEach((button) => {
+    button.disabled = flying;
+  });
   const challenge = mode === 'challenge';
   const spec = difficultyById(activeDifficulty);
   playDifficultyName.textContent = spec.name;
@@ -599,6 +613,10 @@ function clearing(): boolean {
   return clearAnim !== null;
 }
 
+function departing(): boolean {
+  return planeExit !== null;
+}
+
 function clearView(now: number): LineClearView | null {
   if (!clearAnim) return null;
   return {
@@ -610,6 +628,24 @@ function clearView(now: number): LineClearView | null {
     blasts: clearAnim.blasts,
     destroyed: clearAnim.destroyed,
     shifts: clearAnim.shifts,
+  };
+}
+
+function settlePlane(now: number): boolean {
+  if (!planeExit) return false;
+  if (!planeExitPose(now - planeExit.started, reducedMotion).done) return false;
+  planeExit = null;
+  game.resumeAfterPlane();
+  endIfOver();
+  return true;
+}
+
+function flightView(now: number): PlaneFlightView | null {
+  if (!planeExit && shotAnims.length === 0) return null;
+  return {
+    exit: planeExit ? { x: planeExit.x, y: planeExit.y, elapsed: now - planeExit.started } : null,
+    shots: shotAnims.map((shot) => ({ ...shot, elapsed: now - shot.started })),
+    reduced: reducedMotion,
   };
 }
 
@@ -631,7 +667,7 @@ function paint(now: number): void {
   const theme = visualTheme(now);
   applyChrome(theme);
   layoutBoard();
-  drawBoard(board, game, flash, clearView(now), theme, now, reducedMotion);
+  drawBoard(board, game, flash, clearView(now), theme, now, reducedMotion, flightView(now));
   drawHold(holdCanvas, game.hold, game.holdLocked, theme, now, reducedMotion);
   drawNext(nextCanvas, game.upcoming, theme, now, reducedMotion);
 }
@@ -639,7 +675,27 @@ function paint(now: number): void {
 function apply(step: StepResult, before: number): void {
   if (step.locked) {
     gravityAcc = 0;
-    flash = step.cleared > 0 ? 0 : 0.4;
+    if (!step.departed) flash = step.cleared > 0 ? 0 : 0.4;
+  }
+  if (step.departed && game.departure) {
+    planeExit = { x: game.departure.x, y: game.departure.y, started: performance.now() };
+    live.textContent = 'L’avion se retire.';
+  }
+  if (game.firedShots.length > 0) {
+    const started = performance.now();
+    let gained = 0;
+    let bombHit = false;
+    for (const shot of game.firedShots) {
+      shotAnims.push({ ...shot, started });
+      gained += shot.points;
+      bombHit = bombHit || shot.bomb;
+    }
+    if (gained > 0) {
+      showBanner(`${bombHit ? 'Explosion' : 'Tir'}  +${format(gained)}`);
+      live.textContent = bombHit
+        ? `L’avion fait exploser une bombe. Score ${format(game.score)}.`
+        : `L’avion détruit une case. Score ${format(game.score)}.`;
+    }
   }
   if (step.cleared > 0 && game.clearSnapshot) {
     clearAnim = {
@@ -753,6 +809,8 @@ function beginSession(): void {
   activeThemeId = selectedThemeId;
   themeFade = null;
   clearAnim = null;
+  planeExit = null;
+  shotAnims = [];
   gravityAcc = 0;
   flash = 0;
   challengeResult = null;
@@ -801,7 +859,7 @@ function playFromHome(): void {
 }
 
 function goHome(): void {
-  if (clearing()) return;
+  if (clearing() || departing()) return;
   if (game.status === 'running' || game.status === 'paused') return;
   const next = navigate(place, 'home');
   if (next !== 'menu') return;
@@ -815,7 +873,7 @@ function goHome(): void {
 }
 
 function togglePause(): void {
-  if (clearing() || countingDown()) return;
+  if (clearing() || departing() || countingDown()) return;
   if (game.status !== 'running' && game.status !== 'paused') return;
   game.togglePause();
   input.reset();
@@ -831,14 +889,14 @@ function togglePause(): void {
 }
 
 function playNext(): void {
-  if (clearing() || mode !== 'challenge') return;
+  if (clearing() || departing() || mode !== 'challenge') return;
   const next = nextChallenge(challengeLevel);
   if (next === null || !isUnlocked(progress, next)) return;
   startChallenge(next);
 }
 
 function confirm(): void {
-  if (clearing() || countingDown()) return;
+  if (clearing() || departing() || countingDown()) return;
   if (place === 'title') {
     openMenu();
     return;
@@ -879,7 +937,7 @@ const input = attachInput(
     pause: () => togglePause(),
     confirm,
   },
-  () => (clearing() || countingDown() ? 'paused' : game.status),
+  () => (clearing() || departing() || countingDown() ? 'paused' : game.status),
   touch,
 );
 
@@ -902,13 +960,14 @@ window.addEventListener('resize', () => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && game.status === 'running' && !clearing() && !countingDown()) togglePause();
+  if (document.hidden && game.status === 'running' && !clearing() && !departing() && !countingDown()) togglePause();
 });
 
 function frame(now: number): void {
   const dt = Math.min(100, now - lastFrame);
   lastFrame = now;
   settleClear(now);
+  const planeLanded = settlePlane(now);
   let intro = false;
   let clockDt = dt;
   if (mode === 'challenge' && countdownStarted !== null) {
@@ -923,17 +982,17 @@ function frame(now: number): void {
       hideCountdown();
     }
   }
-  if (mode === 'challenge' && challengeResult === null && game.status === 'running' && !clearing() && !intro) {
+  if (mode === 'challenge' && challengeResult === null && game.status === 'running' && !clearing() && !departing() && !intro) {
     challengeElapsed = advanceClock(challengeElapsed, challengeDuration, clockDt, false);
     if (challengeVerdict(challengeElapsed, challengeDuration, false) === 'won') finishChallenge('won');
   }
   if (mode === 'challenge' && (game.status === 'running' || game.status === 'paused' || challengeResult)) refresh();
-  if (game.status === 'running' && !clearing() && !intro) {
+  if (game.status === 'running' && !clearing() && !departing() && !intro && !planeLanded) {
     if (input.softHeld()) gravityAcc = 0;
     else {
       gravityAcc += dt;
       const interval = Math.max(40, game.dropMs);
-      while (gravityAcc >= interval && game.status === 'running' && !clearing()) {
+      while (gravityAcc >= interval && game.status === 'running' && !clearing() && !departing()) {
         gravityAcc -= interval;
         run(() => game.tick());
       }
@@ -943,6 +1002,9 @@ function frame(now: number): void {
   if (flash > 0) flash = Math.max(0, flash - dt / 240);
   if (!home.hidden) paintPreviews();
   paint(now);
+  shotAnims = shotAnims.filter(
+    (shot) => !planeShotPose(now - shot.started, shot.fromY, shot.toY, reducedMotion).done,
+  );
   requestAnimationFrame(frame);
 }
 
