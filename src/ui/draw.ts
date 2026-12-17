@@ -624,10 +624,8 @@ export function drawBoard(
   ctx.restore();
 
   if (!animating && game.current && game.status !== 'ready') {
-    const ghost = game.ghost;
-    if (ghost && ghost.y !== game.current.y) {
-      drawBlocks(ctx, cellsOf(ghost), cell, theme.colors[game.current.id], 'ghost', theme);
-    }
+    const ghost = game.visibleGhost();
+    if (ghost) drawBlocks(ctx, cellsOf(ghost), cell, theme.colors[game.current.id], 'ghost', theme);
     drawBlocks(ctx, cellsOf(game.current), cell, theme.colors[game.current.id], 'active', theme);
   }
 

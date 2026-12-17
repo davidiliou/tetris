@@ -19,6 +19,10 @@ export interface StartOptions {
   grid?: Grid;
   /** La vitesse reste celle du niveau, même après des lignes. */
   fixedSpeed?: boolean;
+  /** Vitesse de chute fixe. Sans valeur, elle reprend le niveau de départ et ne suit plus les lignes. */
+  speed?: number;
+  /** Affiche la pièce fantôme. Vrai par défaut. */
+  showGhost?: boolean;
 }
 
 export interface ClearSnapshot {
@@ -35,7 +39,11 @@ export class Game {
   holdLocked = false;
   score = 0;
   lines = 0;
+  /** Niveau de score : il monte avec les lignes, sans changer la chute. */
   level = 1;
+  /** Niveau de chute, fixé au départ de la partie. */
+  speed = 1;
+  showGhost = true;
   fixedSpeed = false;
   status: Status = 'ready';
 
@@ -50,12 +58,20 @@ export class Game {
   }
 
   get dropMs(): number {
-    return dropInterval(this.level);
+    return dropInterval(this.speed);
   }
 
   get ghost(): Piece | null {
     if (!this.current || this.status === 'ready') return null;
     return ghostOf(this.grid, this.current);
+  }
+
+  /** Pièce fantôme réellement dessinée. Nulle en Expert et en Impossible. */
+  visibleGhost(): Piece | null {
+    if (!this.showGhost) return null;
+    const ghost = this.ghost;
+    if (!ghost || !this.current || ghost.y === this.current.y) return null;
+    return ghost;
   }
 
   start(options: StartOptions = {}): void {
@@ -67,6 +83,8 @@ export class Game {
     this.score = 0;
     this.lines = 0;
     this.level = Math.max(1, Math.floor(options.level ?? 1));
+    this.speed = Math.max(1, Math.floor(options.speed ?? this.level));
+    this.showGhost = options.showGhost !== false;
     this.fixedSpeed = options.fixedSpeed === true;
     this.status = 'running';
     this.spawn();

@@ -31,12 +31,16 @@
         <header class="home-brand">
           <p class="eyebrow">Grille 10×20</p>
           <h1 id="home-title">Tetris</h1>
-          <p id="home-lead">Choisis un thème de blocs, puis joue.</p>
+          <p id="home-lead">Choisis une difficulté et un thème, puis joue.</p>
           <p id="home-best" class="home-best"></p>
         </header>
         <div class="mode-tabs" role="tablist" aria-label="Mode de jeu">
           <button type="button" id="tab-classic" class="mode-tab" role="tab" aria-selected="true">Classique</button>
           <button type="button" id="tab-challenge" class="mode-tab" role="tab" aria-selected="false">Défi</button>
+        </div>
+        <div id="difficulty-block" class="difficulty-block">
+          <h2>Difficulté</h2>
+          <div id="difficulty-picker" class="difficulty-picker" role="radiogroup" aria-label="Difficulté"></div>
         </div>
         <div id="level-grid" class="level-grid" role="list" aria-label="Niveaux du défi" hidden></div>
         <p id="challenge-help" class="challenge-help" hidden>Un niveau réussi débloque le suivant. La vitesse ne change pas pendant le défi.</p>
@@ -98,6 +102,10 @@
         </section>
 
         <section class="panel stats-panel" aria-label="Score">
+          <p id="play-difficulty" class="play-difficulty">
+            <strong id="play-difficulty-name">Facile</strong>
+            <span id="play-difficulty-detail">Vitesse 1</span>
+          </p>
           <div class="stat-grid">
             <div class="stat">
               <span>Score</span>

@@ -18,6 +18,19 @@ import {
   serializeProgress,
   type ChallengeProgress,
 } from './game/challenge';
+import {
+  DIFFICULTIES,
+  describeSpeed,
+  difficultyById,
+  difficultyDetail,
+  emptyBests,
+  parseBests,
+  parseDifficulty,
+  recordBest,
+  serializeBests,
+  type BestTable,
+  type DifficultyId,
+} from './game/difficulty';
 import { Game } from './game/engine';
 import { lineClearDuration } from './game/lineClear';
 import {
@@ -35,7 +48,9 @@ import { PIECE_IDS, type Grid, type StepResult } from './game/types';
 import { attachInput } from './input';
 import { drawBoard, drawHold, drawNext, drawThemePreview, type LineClearView } from './ui/draw';
 
-const STORAGE_KEY = 'tetris.meilleur-score';
+const LEGACY_BEST_KEY = 'tetris.meilleur-score';
+const BESTS_KEY = 'tetris.meilleurs';
+const DIFFICULTY_KEY = 'tetris.difficulte';
 const THEME_KEY = 'tetris.theme';
 const RANDOM_KEY = 'tetris.theme-aleatoire';
 const PROGRESS_KEY = 'tetris.defi';
@@ -47,23 +62,40 @@ function must<T extends HTMLElement>(id: string): T {
   return element as T;
 }
 
-function loadBest(): number {
+function loadBests(): BestTable {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return 0;
-    const value = Number(raw);
-    if (!Number.isFinite(value) || value < 0) return 0;
-    return Math.floor(value);
+    const table = parseBests(localStorage.getItem(BESTS_KEY), localStorage.getItem(LEGACY_BEST_KEY));
+    if (!localStorage.getItem(BESTS_KEY)) {
+      localStorage.setItem(BESTS_KEY, serializeBests(table));
+      localStorage.removeItem(LEGACY_BEST_KEY);
+    }
+    return table;
   } catch {
-    return 0;
+    return emptyBests();
   }
 }
 
-function saveBest(value: number): void {
+function saveBests(table: BestTable): void {
   try {
-    localStorage.setItem(STORAGE_KEY, String(value));
+    localStorage.setItem(BESTS_KEY, serializeBests(table));
   } catch {
     /* Mode privé : le record reste en mémoire le temps de la partie. */
+  }
+}
+
+function loadDifficulty(): DifficultyId {
+  try {
+    return parseDifficulty(localStorage.getItem(DIFFICULTY_KEY));
+  } catch {
+    return 'facile';
+  }
+}
+
+function saveDifficulty(id: DifficultyId): void {
+  try {
+    localStorage.setItem(DIFFICULTY_KEY, id);
+  } catch {
+    /* La difficulté reste choisie pour cette visite. */
   }
 }
 
@@ -142,8 +174,10 @@ let countdownStarted: number | null = null;
 let shownCue = '';
 let challengeDuration = 60_000;
 let challengeResult: 'won' | 'lost' | null = null;
-let best = loadBest();
-let bestAtStart = best;
+let selectedDifficulty = loadDifficulty();
+let activeDifficulty = selectedDifficulty;
+let bests = loadBests();
+let bestAtStart = bests[activeDifficulty];
 let gravityAcc = 0;
 let flash = 0;
 let bannerTimer = 0;
@@ -193,6 +227,10 @@ const homeLead = must<HTMLElement>('home-lead');
 const tabClassic = must<HTMLButtonElement>('tab-classic');
 const tabChallenge = must<HTMLButtonElement>('tab-challenge');
 const levelGrid = must<HTMLElement>('level-grid');
+const difficultyBlock = must<HTMLElement>('difficulty-block');
+const difficultyPicker = must<HTMLElement>('difficulty-picker');
+const playDifficultyName = must<HTMLElement>('play-difficulty-name');
+const playDifficultyDetail = must<HTMLElement>('play-difficulty-detail');
 const challengeHelp = must<HTMLElement>('challenge-help');
 const themeGrid = must<HTMLElement>('theme-grid');
 const randomInput = must<HTMLInputElement>('random-theme');
@@ -217,19 +255,34 @@ function layoutBoard(): void {
   if (well.style.height !== `${height}px`) well.style.height = `${height}px`;
 }
 
-function refresh(): void {
-  if (game.score > best) {
-    best = game.score;
-    saveBest(best);
+function writeHomeBest(): void {
+  if (!home.hidden && homeMode === 'challenge') {
+    homeBest.textContent = '';
+    return;
   }
+  const id = home.hidden ? activeDifficulty : selectedDifficulty;
+  const value = bests[id];
+  const name = difficultyById(id).name;
+  homeBest.textContent = value > 0 ? `Meilleur score ${name} ${format(value)}` : '';
+}
+
+function refresh(): void {
+  if (mode === 'classic' && game.score > bests[activeDifficulty]) {
+    bests = recordBest(bests, activeDifficulty, game.score);
+    saveBests(bests);
+  }
+  const record = bests[activeDifficulty];
   scoreEl.textContent = format(game.score);
   linesEl.textContent = format(game.lines);
-  homeBest.textContent = best > 0 ? `Meilleur score ${format(best)}` : '';
+  writeHomeBest();
   const playing = game.status === 'running' || game.status === 'paused';
   pauseButton.disabled = !playing || countingDown();
   app.classList.toggle('is-counting', countingDown());
   pauseButton.textContent = game.status === 'paused' ? 'Reprendre' : 'Pause';
   const challenge = mode === 'challenge';
+  const spec = difficultyById(activeDifficulty);
+  playDifficultyName.textContent = spec.name;
+  playDifficultyDetail.textContent = difficultyDetail(spec);
   bestPill.classList.toggle('is-timer', challenge);
   levelEl.parentElement?.classList.toggle('is-clock', challenge);
   levelEl.closest('.stats-panel')?.classList.toggle('is-challenge', challenge);
@@ -249,14 +302,14 @@ function refresh(): void {
     return;
   }
   bestLabel.textContent = 'Meilleur score';
-  bestEl.textContent = format(best);
+  bestEl.textContent = format(record);
   levelLabel.textContent = 'Niveau';
   levelEl.textContent = String(game.level);
-  brandTag.textContent = 'Grille 10×20';
+  brandTag.textContent = spec.name;
   levelBar.style.width = `${(game.lines % 10) * 10}%`;
   bestPill.classList.remove('is-urgent');
   levelEl.parentElement?.classList.remove('is-urgent');
-  bestPill.classList.toggle('is-record', best > 0 && game.score === best && game.score > bestAtStart);
+  bestPill.classList.toggle('is-record', record > 0 && game.score === record && game.score > bestAtStart);
 }
 
 function applyChrome(theme: Theme): void {
@@ -359,7 +412,7 @@ function showOverlay(mode: 'paused' | 'over', isRecord = false): void {
   kicker.textContent = isRecord ? 'Nouveau record' : 'Terminé';
   title.textContent = 'Partie terminée';
   const summary = `${quantity(game.score, 'point', 'points')} · ${quantity(game.lines, 'ligne', 'lignes')}`;
-  text.textContent = isRecord ? summary : `${summary} · record ${format(best)}`;
+  text.textContent = isRecord ? summary : `${summary} · record ${format(bests[activeDifficulty])}`;
   action.textContent = 'Rejouer';
   live.textContent = `Partie terminée. Score ${format(game.score)}.`;
 }
@@ -409,16 +462,51 @@ function renderLevels(): void {
   }
 }
 
+function buildDifficultyCards(): void {
+  for (const spec of DIFFICULTIES) {
+    const label = document.createElement('label');
+    label.className = 'difficulty-card';
+    if (!spec.ghost) label.classList.add('is-blind');
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'difficulty';
+    input.value = spec.id;
+    input.checked = spec.id === selectedDifficulty;
+    const name = document.createElement('span');
+    name.className = 'difficulty-name';
+    name.textContent = spec.name;
+    const speed = document.createElement('span');
+    speed.className = 'difficulty-speed';
+    speed.textContent = describeSpeed(spec.speed);
+    label.append(input, name, speed);
+    if (!spec.ghost) {
+      const note = document.createElement('small');
+      note.className = 'difficulty-note';
+      note.textContent = 'sans pièce fantôme';
+      label.append(note);
+    }
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
+      selectedDifficulty = spec.id;
+      saveDifficulty(spec.id);
+      writeHomeBest();
+    });
+    difficultyPicker.append(label);
+  }
+}
+
 function updateHomeMode(): void {
   const challenge = homeMode === 'challenge';
   tabClassic.setAttribute('aria-selected', String(!challenge));
   tabChallenge.setAttribute('aria-selected', String(challenge));
+  difficultyBlock.hidden = challenge;
   levelGrid.hidden = !challenge;
   challengeHelp.hidden = !challenge;
   homeLead.textContent = challenge
     ? 'Tiens jusqu’au bout du chrono. Des blocs t’attendent déjà en bas.'
-    : 'Choisis un thème de blocs, puis joue.';
+    : 'Choisis une difficulté et un thème, puis joue.';
   homePlay.textContent = challenge ? `Jouer le niveau ${selectedChallenge}` : 'Jouer';
+  writeHomeBest();
 }
 
 function setHomeMode(next: 'classic' | 'challenge'): void {
@@ -581,7 +669,7 @@ function presentCountdown(label: string): void {
 }
 
 function beginSession(): void {
-  bestAtStart = best;
+  bestAtStart = bests[activeDifficulty];
   activeThemeId = selectedThemeId;
   themeFade = null;
   clearAnim = null;
@@ -599,10 +687,12 @@ function beginSession(): void {
 
 function startClassic(): void {
   mode = 'classic';
+  activeDifficulty = selectedDifficulty;
   beginSession();
-  game.start();
+  const spec = difficultyById(activeDifficulty);
+  game.start({ speed: spec.speed, showGhost: spec.ghost });
   refresh();
-  live.textContent = 'Partie lancée.';
+  live.textContent = `Partie lancée. ${spec.name}, ${difficultyDetail(spec)}.`;
 }
 
 function startChallenge(level: number): void {
@@ -717,6 +807,7 @@ randomInput.addEventListener('change', () => {
   randomThemes = randomInput.checked;
   saveStoredRandom(randomThemes);
 });
+buildDifficultyCards();
 buildThemeCards();
 window.addEventListener('resize', () => {
   if (!home.hidden) paintPreviews();
