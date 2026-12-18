@@ -1,4 +1,4 @@
-import { BOMB, PLANE, type Piece, type PieceId, type Rotation } from './types';
+import { BOMB, HOURGLASS, MAGNET, PLANE, type Piece, type PieceId, type Rotation } from './types';
 
 type Block = readonly [number, number];
 type Shape = readonly [Block, Block, Block, Block];
@@ -64,7 +64,9 @@ export const COLORS: Record<PieceId, string> = {
 };
 
 export function cellsOf(piece: Piece): Array<{ x: number; y: number }> {
-  if (piece.id === BOMB) return [{ x: piece.x, y: piece.y }];
+  if (piece.id === BOMB || piece.id === HOURGLASS || piece.id === MAGNET) {
+    return [{ x: piece.x, y: piece.y }];
+  }
   if (piece.id === PLANE) {
     return [
       { x: piece.x, y: piece.y },

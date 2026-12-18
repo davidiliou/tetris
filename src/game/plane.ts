@@ -1,10 +1,14 @@
 import { BOMB_BLOCK_POINTS, detonateBomb } from './bomb';
-import { BOMB, COLS, PLANE, ROWS, type Grid, type Mino } from './types';
+import { BOMB, COLS, HOURGLASS, MAGNET, PLANE, ROWS, type Grid, type Mino } from './types';
 
 /** Un avion entre dans la file toutes les 15 lignes de la partie en cours. */
 export const PLANE_EVERY = 15;
-/** Un tir automatique toutes les 2 cases réellement descendues. */
-export const PLANE_SHOT_EVERY = 2;
+/** Un tir automatique à chaque case réellement descendue. */
+export const PLANE_SHOT_EVERY = 1;
+/** Descente rapide : une rangée en 45 ms, glissée au lieu d’être sautée. */
+export const PLANE_SOFT_INTERVAL_MS = 45;
+/** Éclair de l’explosion 3×1 au contact d’un bloc. */
+export const PLANE_CRASH_MS = 420;
 /** Points par case détruite par un tir, encore multipliés par le niveau. */
 export const PLANE_CELL_POINTS = 5;
 /** Colonne de l’aile gauche : le nez est alors au centre de la grille. */
@@ -23,21 +27,31 @@ export function planesDue(before: number, after: number): number {
 }
 
 /**
- * Bombe puis avion quand les deux paliers tombent ensemble, puis les suivants.
+ * Bombe, sablier, avion, puis aimant quand les paliers tombent ensemble.
  * La file reçoit cette liste à l’envers, pour que le premier reste en tête.
  */
-export function specialsInOrder(bombs: number, planes: number): Mino[] {
+export function specialsInOrder(bombs: number, planes: number, hourglasses = 0, magnets = 0): Mino[] {
   const sequence: Mino[] = [];
   let bombsLeft = Math.max(0, bombs);
+  let glassesLeft = Math.max(0, hourglasses);
   let planesLeft = Math.max(0, planes);
-  while (bombsLeft > 0 || planesLeft > 0) {
+  let magnetsLeft = Math.max(0, magnets);
+  while (bombsLeft > 0 || glassesLeft > 0 || planesLeft > 0 || magnetsLeft > 0) {
     if (bombsLeft > 0) {
       sequence.push(BOMB);
       bombsLeft -= 1;
     }
+    if (glassesLeft > 0) {
+      sequence.push(HOURGLASS);
+      glassesLeft -= 1;
+    }
     if (planesLeft > 0) {
       sequence.push(PLANE);
       planesLeft -= 1;
+    }
+    if (magnetsLeft > 0) {
+      sequence.push(MAGNET);
+      magnetsLeft -= 1;
     }
   }
   return sequence;
@@ -127,4 +141,86 @@ export function planeExitPose(
     streak: reduced ? 0 : Math.sin(u * Math.PI),
     done: false,
   };
+}
+
+export interface PlaneFootprint {
+  grid: Grid;
+  /** Les trois cases de la zone, y compris celles déjà vides. */
+  cells: Array<{ x: number; y: number }>;
+  /** Cases ordinaires retirées dans cette zone, avant l’explosion des bombes. */
+  footprint: Array<{ x: number; y: number }>;
+  /** Bombes présentes dans la zone : chacune explose en 5×5. */
+  blasts: Array<{ x: number; y: number }>;
+  /** Cases retirées par ces explosions, sans recompter l’empreinte. */
+  blastCells: number;
+}
+
+/**
+ * Explosion 3×1 : la rangée d’impact, sur les trois colonnes de l’avion.
+ * Une bombe dans ces trois cases explose en 5×5, sans enchaîner une autre bombe.
+ */
+export function explodePlaneFootprint(grid: Grid, left: number, impactY: number): PlaneFootprint {
+  const empty: PlaneFootprint = { grid, cells: [], footprint: [], blasts: [], blastCells: 0 };
+  if (impactY < 0 || impactY >= ROWS) return empty;
+  const next = grid.map((row) => row.slice());
+  const cells: Array<{ x: number; y: number }> = [];
+  const footprint: Array<{ x: number; y: number }> = [];
+  const blasts: Array<{ x: number; y: number }> = [];
+  for (let dx = 0; dx < 3; dx += 1) {
+    const x = left + dx;
+    if (x < 0 || x >= COLS) continue;
+    cells.push({ x, y: impactY });
+    const id = next[impactY]?.[x];
+    if (!id) continue;
+    if (id === BOMB) blasts.push({ x, y: impactY });
+    else {
+      next[impactY]![x] = null;
+      footprint.push({ x, y: impactY });
+    }
+  }
+  let current = next;
+  let blastCells = 0;
+  for (const origin of blasts) {
+    const boom = detonateBomb(current, origin);
+    blastCells += boom.destroyed.length;
+    current = boom.grid;
+  }
+  return { grid: current, cells, footprint, blasts, blastCells };
+}
+
+export function planeCrashPoints(footprint: number, blastCells: number, level: number): number {
+  if (level < 1) return 0;
+  return footprint * PLANE_CELL_POINTS * level + blastCells * BOMB_BLOCK_POINTS * level;
+}
+
+export interface PlaneCrashState {
+  cells: Array<{ x: number; y: number }>;
+  blasts: Array<{ x: number; y: number }>;
+  points: number;
+}
+
+/** Avance continue : `offset` est la fraction de case déjà parcourue, entre 0 et 1. */
+export function planeFallProgress(
+  offset: number,
+  dt: number,
+  dropMs: number,
+  soft: boolean,
+): { offset: number; rows: number } {
+  const interval = Math.max(40, soft ? PLANE_SOFT_INTERVAL_MS : dropMs);
+  const next = Math.max(0, offset) + Math.max(0, dt) / interval;
+  const rows = Math.floor(next);
+  const remain = next - rows;
+  return { offset: remain >= 1 ? 0 : remain, rows };
+}
+
+export function planeCrashPose(
+  elapsed: number,
+  reduced = false,
+): { flash: number; spark: number; done: boolean } {
+  const total = reduced ? 120 : PLANE_CRASH_MS;
+  if (elapsed >= total) return { flash: 0, spark: 0, done: true };
+  const u = elapsed / total;
+  const flash = u < 0.22 ? u / 0.22 : Math.max(0, 1 - (u - 0.22) / 0.78);
+  const spark = Math.sin(Math.min(1, u) * Math.PI);
+  return { flash, spark, done: false };
 }

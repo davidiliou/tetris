@@ -11,7 +11,11 @@ export type PieceId = (typeof PIECE_IDS)[number];
 export const BOMB = 'B' as const;
 /** Avion 3×1. Il n’entre pas dans le sac : il s’insère toutes les 15 lignes. */
 export const PLANE = 'A' as const;
-export type Mino = PieceId | typeof BOMB | typeof PLANE;
+/** Sablier 1×1. Il ralentit la chute pendant dix secondes. */
+export const HOURGLASS = 'H' as const;
+/** Aimant 1×1. Il compacte chaque colonne vers le bas. */
+export const MAGNET = 'M' as const;
+export type Mino = PieceId | typeof BOMB | typeof PLANE | typeof HOURGLASS | typeof MAGNET;
 
 /** Tir déjà résolu. L’animation ne fait que le suivre. */
 export interface PlaneShot {
@@ -40,6 +44,12 @@ export interface StepResult {
   locked: boolean;
   /** L’avion a quitté la grille sans y laisser de bloc. */
   departed?: boolean;
+  /** L’avion a explosé sur les trois cases juste en dessous. */
+  exploded?: boolean;
+  /** Le sablier vient de ralentir la chute. */
+  hourglass?: boolean;
+  /** L’aimant vient de compacter la grille. */
+  magnet?: boolean;
 }
 
 export const IDLE_STEP: StepResult = { cleared: 0, locked: false };

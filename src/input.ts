@@ -1,3 +1,4 @@
+import { SWIPE_DISTANCE, classifyGesture } from './game/gesture';
 import type { Status } from './game/types';
 
 type HoldDir = 'left' | 'right' | 'down';
@@ -39,6 +40,7 @@ export function attachInput(
   handlers: InputHandlers,
   getStatus: () => Status,
   touchRoot: HTMLElement,
+  gestureRoot: HTMLElement | null = null,
 ): InputController {
   const dirs: Record<HoldDir, DirState> = {
     left: freshDir(),
@@ -74,6 +76,7 @@ export function attachInput(
       dirs[dir] = freshDir();
     });
     pointers.clear();
+    swipe = null;
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -160,6 +163,60 @@ export function attachInput(
 
   const onPointerUp = (event: PointerEvent) => releasePointer(event.pointerId);
 
+  interface Swipe {
+    id: number;
+    x: number;
+    y: number;
+    t: number;
+    steps: number;
+    moved: boolean;
+  }
+
+  let swipe: Swipe | null = null;
+
+  const onGestureDown = (event: PointerEvent) => {
+    if (getStatus() !== 'running') return;
+    if (event.target instanceof Element && event.target.closest('button')) return;
+    swipe = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      t: performance.now(),
+      steps: 0,
+      moved: false,
+    };
+    gestureRoot?.setPointerCapture(event.pointerId);
+  };
+
+  const onGestureMove = (event: PointerEvent) => {
+    if (!swipe || swipe.id !== event.pointerId || getStatus() !== 'running') return;
+    const dx = event.clientX - swipe.x;
+    const dy = event.clientY - swipe.y;
+    if (Math.abs(dx) <= Math.abs(dy)) return;
+    const steps = Math.trunc(dx / SWIPE_DISTANCE);
+    const delta = steps - swipe.steps;
+    if (delta === 0) return;
+    event.preventDefault();
+    swipe.moved = true;
+    swipe.steps = steps;
+    const dir = delta > 0 ? 'right' : 'left';
+    for (let i = 0; i < Math.abs(delta); i += 1) handlers[dir]();
+  };
+
+  const onGestureUp = (event: PointerEvent) => {
+    if (!swipe || swipe.id !== event.pointerId) return;
+    const dx = event.clientX - swipe.x;
+    const dy = event.clientY - swipe.y;
+    const dt = performance.now() - swipe.t;
+    const moved = swipe.moved;
+    swipe = null;
+    if (moved || getStatus() !== 'running') return;
+    const kind = classifyGesture(dx, dy, dt);
+    if (kind === 'rotate') handlers.rotate();
+    else if (kind === 'soft') handlers.soft();
+    else if (kind === 'hard') handlers.hard();
+  };
+
   const onBlur = () => reset();
 
   window.addEventListener('keydown', onKeyDown);
@@ -169,6 +226,10 @@ export function attachInput(
   touchRoot.addEventListener('pointerup', onPointerUp);
   touchRoot.addEventListener('pointercancel', onPointerUp);
   touchRoot.addEventListener('contextmenu', (event) => event.preventDefault());
+  gestureRoot?.addEventListener('pointerdown', onGestureDown);
+  gestureRoot?.addEventListener('pointermove', onGestureMove);
+  gestureRoot?.addEventListener('pointerup', onGestureUp);
+  gestureRoot?.addEventListener('pointercancel', onGestureUp);
 
   return {
     softHeld() {
@@ -202,6 +263,10 @@ export function attachInput(
       touchRoot.removeEventListener('pointerdown', onPointerDown);
       touchRoot.removeEventListener('pointerup', onPointerUp);
       touchRoot.removeEventListener('pointercancel', onPointerUp);
+      gestureRoot?.removeEventListener('pointerdown', onGestureDown);
+      gestureRoot?.removeEventListener('pointermove', onGestureMove);
+      gestureRoot?.removeEventListener('pointerup', onGestureUp);
+      gestureRoot?.removeEventListener('pointercancel', onGestureUp);
     },
   };
 }

@@ -94,6 +94,23 @@ kbd {
   flex: 0 0 auto;
 }
 
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mute-button {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  border: 1px solid var(--stroke);
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -378,6 +395,7 @@ kbd {
 
 .well {
   position: relative;
+  touch-action: none;
   border-radius: 18px;
   overflow: hidden;
   background: var(--well);
@@ -887,9 +905,9 @@ kbd {
 
 .mode-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
-  width: min(420px, 100%);
+  width: min(560px, 100%);
   margin: 0 auto 14px;
   padding: 4px;
   border-radius: 999px;
@@ -1227,7 +1245,69 @@ kbd {
   width: min(960px, 100%);
   margin: 0 auto;
   flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 8px 20px calc(14px + env(safe-area-inset-bottom));
+}
+
+.home-play .primary {
+  width: auto;
+  flex: 1;
+}
+
+.fx-readout {
+  margin: 0;
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.fx-readout[hidden] {
+  display: none !important;
+}
+
+.combo-readout {
+  color: #ffe14a;
+}
+
+.slow-readout {
+  color: #f6d98a;
+}
+
+.combo-readout.is-pop {
+  animation: combo-pop 280ms ease;
+}
+
+@keyframes combo-pop {
+  0% { transform: scale(0.82); }
+  45% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+
+.rise-meter {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 7px;
+  background: rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.rise-meter[hidden] {
+  display: none !important;
+}
+
+.rise-meter span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, #7ee7ff, #ffb15a 72%, #ff5b7a);
+}
+
+.rise-meter.is-soon span {
+  background: #ff5b7a;
 }
 
 @media (min-width: 800px) {
@@ -1373,6 +1453,26 @@ kbd {
   .touch-controls button {
     min-height: 54px;
   }
+
+  .mode-tab {
+    padding: 10px 8px;
+    font-size: 0.92rem;
+  }
+}
+
+@media (max-width: 860px) and (max-height: 740px) {
+  .layout {
+    grid-template-rows: 84px minmax(0, 1fr) 92px;
+  }
+
+  .touch-controls {
+    gap: 6px;
+  }
+
+  .touch-controls button {
+    min-height: 46px;
+    padding: 4px;
+  }
 }
 
 @media (max-width: 420px) {
@@ -1403,6 +1503,10 @@ kbd {
   }
 
   .stat.is-levelup strong {
+    animation: none;
+  }
+
+  .combo-readout.is-pop {
     animation: none;
   }
 

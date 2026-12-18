@@ -1,4 +1,5 @@
 import './style.css';
+import { Sfx, lineClearCue, parseMuted } from './audio/sfx';
 import {
   CHALLENGE_LEVELS,
   advanceClock,
@@ -31,10 +32,21 @@ import {
   type BestTable,
   type DifficultyId,
 } from './game/difficulty';
+import { collides } from './game/board';
 import { Game } from './game/engine';
 import type { Blast, Shift } from './game/bomb';
 import { lineClearDuration } from './game/lineClear';
-import { planeExitPose, planeShotPose } from './game/plane';
+import { magnetPose } from './game/magnet';
+import { planeCrashPose, planeExitPose, planeFallProgress, planeShotPose } from './game/plane';
+import {
+  emptyRiseRecord,
+  formatSurvival,
+  mergeRiseRecord,
+  parseRiseRecord,
+  riseInterval,
+  serializeRiseRecord,
+  type RiseRecord,
+} from './game/rise';
 import {
   THEME_FADE_MS,
   THEMES,
@@ -47,8 +59,8 @@ import {
   type ThemeId,
 } from './game/themes';
 import { PIECE_IDS, PLANE, type Grid, type PlaneShot, type StepResult } from './game/types';
+import { drawBoard, drawHold, drawNext, drawThemePreview, type LineClearView, type MagnetFallView, type PlaneFlightView } from './ui/draw';
 import { attachInput } from './input';
-import { drawBoard, drawHold, drawNext, drawThemePreview, type LineClearView, type PlaneFlightView } from './ui/draw';
 import { navigate, renderTitleFall, renderTitleLogo, type Place } from './ui/title';
 
 const LEGACY_BEST_KEY = 'tetris.meilleur-score';
@@ -57,6 +69,8 @@ const DIFFICULTY_KEY = 'tetris.difficulte';
 const THEME_KEY = 'tetris.theme';
 const RANDOM_KEY = 'tetris.theme-aleatoire';
 const PROGRESS_KEY = 'tetris.defi';
+const RISE_KEY = 'tetris.montee';
+const MUTE_KEY = 'tetris.muet';
 const LINE_NAMES = ['', 'Simple', 'Double', 'Triple', 'Tetris'];
 
 function must<T extends HTMLElement>(id: string): T {
@@ -83,6 +97,30 @@ function saveBests(table: BestTable): void {
     localStorage.setItem(BESTS_KEY, serializeBests(table));
   } catch {
     /* Mode privé : le record reste en mémoire le temps de la partie. */
+  }
+}
+
+function loadRise(): RiseRecord {
+  try {
+    return parseRiseRecord(localStorage.getItem(RISE_KEY));
+  } catch {
+    return emptyRiseRecord();
+  }
+}
+
+function saveRise(record: RiseRecord): void {
+  try {
+    localStorage.setItem(RISE_KEY, serializeRiseRecord(record));
+  } catch {
+    /* Mode privé : le record reste en mémoire le temps de la partie. */
+  }
+}
+
+function loadMuted(): boolean {
+  try {
+    return parseMuted(localStorage.getItem(MUTE_KEY));
+  } catch {
+    return false;
   }
 }
 
@@ -169,8 +207,8 @@ let selectedThemeId = loadStoredTheme();
 let activeThemeId = selectedThemeId;
 let randomThemes = loadStoredRandom();
 let progress = loadProgress();
-let homeMode: 'classic' | 'challenge' = 'classic';
-let mode: 'classic' | 'challenge' = 'classic';
+let homeMode: 'classic' | 'challenge' | 'rise' = 'classic';
+let mode: 'classic' | 'challenge' | 'rise' = 'classic';
 let selectedChallenge = suggestedLevel(progress);
 let challengeLevel = 1;
 let challengeElapsed = 0;
@@ -209,6 +247,30 @@ interface PlaneExitAnim {
 
 let planeExit: PlaneExitAnim | null = null;
 let shotAnims: Array<PlaneShot & { started: number }> = [];
+
+interface CrashAnim {
+  cells: Array<{ x: number; y: number }>;
+  blasts: Array<{ x: number; y: number }>;
+  started: number;
+}
+
+let crashAnim: CrashAnim | null = null;
+
+interface MagnetAnim {
+  before: Grid;
+  shifts: Shift[];
+  started: number;
+}
+
+let magnetAnim: MagnetAnim | null = null;
+let pendingClear: ClearAnim | null = null;
+let survivalMs = 0;
+let riseAcc = 0;
+let riseEnded = false;
+let riseBest = loadRise();
+let riseBestAtStart = riseBest;
+let overSounded = false;
+const sfx = new Sfx(loadMuted());
 
 interface ThemeFade {
   from: Theme;
@@ -249,12 +311,20 @@ const backTitle = must<HTMLButtonElement>('back-title');
 const homeLead = must<HTMLElement>('home-lead');
 const tabClassic = must<HTMLButtonElement>('tab-classic');
 const tabChallenge = must<HTMLButtonElement>('tab-challenge');
+const tabRise = must<HTMLButtonElement>('tab-rise');
 const levelGrid = must<HTMLElement>('level-grid');
 const difficultyBlock = must<HTMLElement>('difficulty-block');
 const difficultyPicker = must<HTMLElement>('difficulty-picker');
 const playDifficultyName = must<HTMLElement>('play-difficulty-name');
 const playDifficultyDetail = must<HTMLElement>('play-difficulty-detail');
 const challengeHelp = must<HTMLElement>('challenge-help');
+const riseHelp = must<HTMLElement>('rise-help');
+const comboEl = must<HTMLElement>('combo-readout');
+const slowEl = must<HTMLElement>('slow-readout');
+const riseMeter = must<HTMLElement>('rise-meter');
+const riseBar = must<HTMLElement>('rise-meter-bar');
+const muteHome = must<HTMLButtonElement>('mute-home');
+const mutePlay = must<HTMLButtonElement>('mute-play');
 const themeGrid = must<HTMLElement>('theme-grid');
 const randomInput = must<HTMLInputElement>('random-theme');
 const homePlay = must<HTMLButtonElement>('home-play');
@@ -279,6 +349,14 @@ function layoutBoard(): void {
 }
 
 function writeHomeBest(): void {
+  const showingRise = (!home.hidden && homeMode === 'rise') || (home.hidden && mode === 'rise');
+  if (showingRise) {
+    homeBest.textContent =
+      riseBest.timeMs > 0 || riseBest.score > 0
+        ? `Meilleur temps ${formatSurvival(riseBest.timeMs)} · meilleur score ${format(riseBest.score)}`
+        : '';
+    return;
+  }
   if (!home.hidden && homeMode === 'challenge') {
     homeBest.textContent = '';
     return;
@@ -289,7 +367,64 @@ function writeHomeBest(): void {
   homeBest.textContent = value > 0 ? `Meilleur score ${name} ${format(value)}` : '';
 }
 
+function renderFx(): void {
+  if (game.combo >= 1) {
+    const label = `Combo ×${game.combo}`;
+    comboEl.hidden = false;
+    if (comboEl.textContent !== label) {
+      comboEl.textContent = label;
+      comboEl.classList.remove('is-pop');
+      void comboEl.offsetWidth;
+      comboEl.classList.add('is-pop');
+    }
+  } else {
+    comboEl.hidden = true;
+    comboEl.textContent = '';
+  }
+  if (game.slowMs > 0) {
+    slowEl.hidden = false;
+    slowEl.textContent = `⏳ Ralenti ${(game.slowMs / 1000).toFixed(1)}s`;
+  } else {
+    slowEl.hidden = true;
+  }
+}
+
+function renderMute(): void {
+  const icon = sfx.muted ? '🔇' : '🔊';
+  const label = sfx.muted ? 'Activer le son' : 'Couper le son';
+  for (const button of [muteHome, mutePlay]) {
+    button.textContent = icon;
+    button.setAttribute('aria-pressed', String(sfx.muted));
+    button.setAttribute('aria-label', label);
+  }
+}
+
+function toggleMute(): void {
+  sfx.unlock();
+  sfx.setMuted(!sfx.muted);
+  try {
+    localStorage.setItem(MUTE_KEY, sfx.muted ? '1' : '0');
+  } catch {
+    /* Le choix reste en mémoire. */
+  }
+  renderMute();
+}
+
+function playOver(): void {
+  if (overSounded) return;
+  overSounded = true;
+  sfx.play('over');
+}
+
 function refresh(): void {
+  renderFx();
+  if (mode === 'rise' && (game.status === 'running' || game.status === 'paused' || game.status === 'over')) {
+    const next = mergeRiseRecord(riseBest, survivalMs, game.score);
+    if (next.timeMs !== riseBest.timeMs || next.score !== riseBest.score) {
+      riseBest = next;
+      saveRise(riseBest);
+    }
+  }
   if (mode === 'classic' && game.score > bests[activeDifficulty]) {
     bests = recordBest(bests, activeDifficulty, game.score);
     saveBests(bests);
@@ -307,15 +442,36 @@ function refresh(): void {
     button.disabled = flying;
   });
   const challenge = mode === 'challenge';
+  const rise = mode === 'rise';
   const spec = difficultyById(activeDifficulty);
-  playDifficultyName.textContent = spec.name;
+  playDifficultyName.textContent = rise ? 'Montée' : spec.name;
   playDifficultyDetail.textContent =
     !challenge && spec.progressive && game.status !== 'ready'
       ? `Niveau ${game.level} · ${describeSpeed(game.speed)}`
       : difficultyDetail(spec);
-  bestPill.classList.toggle('is-timer', challenge);
-  levelEl.parentElement?.classList.toggle('is-clock', challenge);
-  levelEl.closest('.stats-panel')?.classList.toggle('is-challenge', challenge);
+  bestPill.classList.toggle('is-timer', challenge || rise);
+  levelEl.parentElement?.classList.toggle('is-clock', challenge || rise);
+  levelEl.closest('.stats-panel')?.classList.toggle('is-challenge', challenge || rise);
+  riseMeter.hidden = !rise || game.status === 'ready';
+  if (rise) {
+    const interval = riseInterval(survivalMs);
+    const ratio = interval === 0 ? 0 : Math.min(1, riseAcc / interval);
+    bestLabel.textContent = 'Meilleur temps';
+    bestEl.textContent = formatSurvival(riseBest.timeMs);
+    levelLabel.textContent = 'Temps';
+    levelEl.textContent = formatSurvival(survivalMs);
+    brandTag.textContent = 'Montée';
+    playDifficultyDetail.textContent = 'La pile monte';
+    levelBar.style.width = `${ratio * 100}%`;
+    riseBar.style.width = `${ratio * 100}%`;
+    const urgent = !riseEnded && ratio >= 0.82;
+    bestPill.classList.toggle('is-urgent', urgent);
+    levelEl.parentElement?.classList.toggle('is-urgent', urgent);
+    riseMeter.classList.toggle('is-soon', urgent);
+    bestPill.classList.toggle('is-record', riseBest.score > 0 && game.score === riseBest.score && game.score > riseBestAtStart.score);
+    return;
+  }
+  riseMeter.classList.remove('is-soon');
   if (challenge) {
     const leftMs = remainingMs(challengeElapsed, challengeDuration);
     const left = formatClock(leftMs);
@@ -555,19 +711,24 @@ function buildDifficultyCards(): void {
 
 function updateHomeMode(): void {
   const challenge = homeMode === 'challenge';
-  tabClassic.setAttribute('aria-selected', String(!challenge));
+  const rise = homeMode === 'rise';
+  tabClassic.setAttribute('aria-selected', String(homeMode === 'classic'));
   tabChallenge.setAttribute('aria-selected', String(challenge));
-  difficultyBlock.hidden = challenge;
+  tabRise.setAttribute('aria-selected', String(rise));
+  difficultyBlock.hidden = homeMode !== 'classic';
   levelGrid.hidden = !challenge;
   challengeHelp.hidden = !challenge;
+  riseHelp.hidden = !rise;
   homeLead.textContent = challenge
     ? 'Tiens jusqu’au bout du chrono. Des blocs t’attendent déjà en bas.'
-    : 'Choisis une difficulté et un thème, puis joue.';
+    : rise
+      ? 'La pile monte. Tiens le plus longtemps possible.'
+      : 'Choisis une difficulté et un thème, puis joue.';
   homePlay.textContent = challenge ? `Jouer le niveau ${selectedChallenge}` : 'Jouer';
   writeHomeBest();
 }
 
-function setHomeMode(next: 'classic' | 'challenge'): void {
+function setHomeMode(next: 'classic' | 'challenge' | 'rise'): void {
   homeMode = next;
   updateHomeMode();
 }
@@ -617,6 +778,14 @@ function departing(): boolean {
   return planeExit !== null;
 }
 
+function magnetizing(): boolean {
+  return magnetAnim !== null;
+}
+
+function acting(): boolean {
+  return clearing() || departing() || magnetizing();
+}
+
 function clearView(now: number): LineClearView | null {
   if (!clearAnim) return null;
   return {
@@ -631,6 +800,18 @@ function clearView(now: number): LineClearView | null {
   };
 }
 
+function settleMagnet(now: number): void {
+  if (!magnetAnim) return;
+  if (!magnetPose(now - magnetAnim.started, reducedMotion).done) return;
+  magnetAnim = null;
+  if (pendingClear) {
+    clearAnim = { ...pendingClear, started: now };
+    pendingClear = null;
+  } else {
+    endIfOver();
+  }
+}
+
 function settlePlane(now: number): boolean {
   if (!planeExit) return false;
   if (!planeExitPose(now - planeExit.started, reducedMotion).done) return false;
@@ -641,10 +822,25 @@ function settlePlane(now: number): boolean {
 }
 
 function flightView(now: number): PlaneFlightView | null {
-  if (!planeExit && shotAnims.length === 0) return null;
+  const crash =
+    crashAnim && !planeCrashPose(now - crashAnim.started, reducedMotion).done
+      ? { cells: crashAnim.cells, blasts: crashAnim.blasts, elapsed: now - crashAnim.started }
+      : null;
+  if (!planeExit && shotAnims.length === 0 && !crash) return null;
   return {
     exit: planeExit ? { x: planeExit.x, y: planeExit.y, elapsed: now - planeExit.started } : null,
     shots: shotAnims.map((shot) => ({ ...shot, elapsed: now - shot.started })),
+    crash,
+    reduced: reducedMotion,
+  };
+}
+
+function magnetView(now: number): MagnetFallView | null {
+  if (!magnetAnim) return null;
+  return {
+    before: magnetAnim.before,
+    shifts: magnetAnim.shifts,
+    elapsed: now - magnetAnim.started,
     reduced: reducedMotion,
   };
 }
@@ -667,19 +863,40 @@ function paint(now: number): void {
   const theme = visualTheme(now);
   applyChrome(theme);
   layoutBoard();
-  drawBoard(board, game, flash, clearView(now), theme, now, reducedMotion, flightView(now));
+  drawBoard(board, game, flash, clearView(now), theme, now, reducedMotion, flightView(now), magnetView(now));
   drawHold(holdCanvas, game.hold, game.holdLocked, theme, now, reducedMotion);
   drawNext(nextCanvas, game.upcoming, theme, now, reducedMotion);
 }
 
+function playStepSounds(step: StepResult): void {
+  if (step.exploded) sfx.play('crash');
+  const bombHit = game.firedShots.some((shot) => shot.bomb) || (game.clearSnapshot?.blasts.length ?? 0) > 0;
+  if (bombHit) sfx.play('bomb');
+  else if (game.firedShots.length > 0) sfx.play('shot');
+  if (step.hourglass) sfx.play('hourglass');
+  if (step.magnet) sfx.play('magnet');
+  if (step.cleared > 0) sfx.play(lineClearCue(step.cleared));
+  else if (step.locked && !step.departed && !step.hourglass && !step.magnet) sfx.play('lock');
+}
+
 function apply(step: StepResult, before: number): void {
+  playStepSounds(step);
   if (step.locked) {
     gravityAcc = 0;
     if (!step.departed) flash = step.cleared > 0 ? 0 : 0.4;
   }
   if (step.departed && game.departure) {
     planeExit = { x: game.departure.x, y: game.departure.y, started: performance.now() };
-    live.textContent = 'L’avion se retire.';
+    game.planeGlide = 0;
+    live.textContent = step.exploded ? 'L’avion explose au contact.' : 'L’avion se retire.';
+  }
+  if (step.exploded && game.crash) {
+    crashAnim = {
+      cells: game.crash.cells.map((cell) => ({ ...cell })),
+      blasts: game.crash.blasts.map((cell) => ({ ...cell })),
+      started: performance.now(),
+    };
+    if (game.crash.points > 0) showBanner(`Impact  +${format(game.crash.points)}`);
   }
   if (game.firedShots.length > 0) {
     const started = performance.now();
@@ -697,22 +914,36 @@ function apply(step: StepResult, before: number): void {
         : `L’avion détruit une case. Score ${format(game.score)}.`;
     }
   }
-  if (step.cleared > 0 && game.clearSnapshot) {
-    clearAnim = {
-      rows: game.clearSnapshot.rows.slice(),
-      grid: game.clearSnapshot.grid.map((row) => row.slice()),
-      count: step.cleared,
+  const clearData: ClearAnim | null =
+    step.cleared > 0 && game.clearSnapshot
+      ? {
+          rows: game.clearSnapshot.rows.slice(),
+          grid: game.clearSnapshot.grid.map((row) => row.slice()),
+          count: step.cleared,
+          started: performance.now(),
+          blasts: game.clearSnapshot.blasts.slice(),
+          destroyed: game.clearSnapshot.destroyed.slice(),
+          shifts: game.clearSnapshot.shifts.slice(),
+        }
+      : null;
+  if (step.magnet && game.magnetPull && game.magnetPull.shifts.length > 0) {
+    magnetAnim = {
+      before: game.magnetPull.before.map((row) => row.slice()),
+      shifts: game.magnetPull.shifts.slice(),
       started: performance.now(),
-      blasts: game.clearSnapshot.blasts.slice(),
-      destroyed: game.clearSnapshot.destroyed.slice(),
-      shifts: game.clearSnapshot.shifts.slice(),
     };
+    pendingClear = clearData;
+  } else if (clearData) {
+    clearAnim = clearData;
   }
+  if (step.hourglass && step.cleared === 0) showBanner('Sablier · chute ralentie');
+  if (step.magnet && step.cleared === 0) showBanner('Aimant · tout tombe');
   if (step.cleared > 0) {
     const gained = game.score - before;
     const name = LINE_NAMES[step.cleared] ?? 'Lignes';
     const exploded = (game.clearSnapshot?.blasts.length ?? 0) > 0;
-    showBanner(`${exploded ? `${name} · explosion` : name}  +${format(gained)}`);
+    const comboNote = game.combo > 1 ? ` · Combo ×${game.combo}` : '';
+    showBanner(`${exploded ? `${name} · explosion` : name}  +${format(gained)}${comboNote}`);
     const noun = step.cleared > 1 ? 'lignes' : 'ligne';
     live.textContent = exploded
       ? `${name}, explosion. Score ${format(game.score)}.`
@@ -725,14 +956,19 @@ function apply(step: StepResult, before: number): void {
 }
 
 function endIfOver(): void {
-  if (game.status !== 'over' || clearAnim) return;
+  if (game.status !== 'over' || clearAnim || magnetAnim || pendingClear) return;
   if (mode === 'challenge') {
     finishChallenge('lost');
+    return;
+  }
+  if (mode === 'rise') {
+    finishRise();
     return;
   }
   const isRecord = game.score > bestAtStart && game.score > 0;
   input.reset();
   showOverlay('over', isRecord);
+  playOver();
 }
 
 function finishChallenge(verdict: 'won' | 'lost'): void {
@@ -741,12 +977,33 @@ function finishChallenge(verdict: 'won' | 'lost'): void {
   if (verdict === 'won') {
     progress = recordVictory(progress, challengeLevel);
     saveProgress(progress);
+    sfx.play('go');
+  } else {
+    playOver();
   }
   game.status = 'over';
   input.reset();
   gravityAcc = 0;
   refresh();
   showChallengeEnd(verdict);
+}
+
+function finishRise(): void {
+  if (mode !== 'rise' || riseEnded) return;
+  riseEnded = true;
+  const record = survivalMs > riseBestAtStart.timeMs || game.score > riseBestAtStart.score;
+  input.reset();
+  gravityAcc = 0;
+  game.planeGlide = 0;
+  refresh();
+  overlay.classList.add('open');
+  overlay.dataset.screen = 'over';
+  kicker.textContent = record ? 'Nouveau record' : 'Montée terminée';
+  title.textContent = 'La pile a débordé';
+  text.textContent = `Tu as tenu ${formatSurvival(survivalMs)}. Score ${format(game.score)}.`;
+  action.textContent = 'Rejouer';
+  live.textContent = `Montée terminée. ${formatSurvival(survivalMs)}.`;
+  playOver();
 }
 
 function showChallengeEnd(verdict: 'won' | 'lost'): void {
@@ -795,6 +1052,7 @@ function presentCountdown(label: string): void {
   if (shownCue === label) return;
   shownCue = label;
   countdownLabel.textContent = label;
+  sfx.play(label === 'GO!' ? 'go' : 'tick');
   countdownLabel.classList.remove('pop');
   void countdownLabel.offsetWidth;
   countdownLabel.classList.add('pop');
@@ -811,6 +1069,14 @@ function beginSession(): void {
   clearAnim = null;
   planeExit = null;
   shotAnims = [];
+  crashAnim = null;
+  magnetAnim = null;
+  pendingClear = null;
+  survivalMs = 0;
+  riseAcc = 0;
+  riseEnded = false;
+  overSounded = false;
+  game.planeGlide = 0;
   gravityAcc = 0;
   flash = 0;
   challengeResult = null;
@@ -853,13 +1119,27 @@ function startChallenge(level: number): void {
   refresh();
 }
 
+function startRise(): void {
+  mode = 'rise';
+  riseBestAtStart = { ...riseBest };
+  beginSession();
+  survivalMs = 0;
+  riseAcc = 0;
+  riseEnded = false;
+  game.start({ speed: 1, fixedSpeed: true, showGhost: true });
+  shownLevel = game.level;
+  refresh();
+  live.textContent = 'Montée lancée. La pile va monter.';
+}
+
 function playFromHome(): void {
   if (homeMode === 'challenge') startChallenge(selectedChallenge);
+  else if (homeMode === 'rise') startRise();
   else startClassic();
 }
 
 function goHome(): void {
-  if (clearing() || departing()) return;
+  if (acting()) return;
   if (game.status === 'running' || game.status === 'paused') return;
   const next = navigate(place, 'home');
   if (next !== 'menu') return;
@@ -873,7 +1153,7 @@ function goHome(): void {
 }
 
 function togglePause(): void {
-  if (clearing() || departing() || countingDown()) return;
+  if (acting() || countingDown()) return;
   if (game.status !== 'running' && game.status !== 'paused') return;
   game.togglePause();
   input.reset();
@@ -889,14 +1169,14 @@ function togglePause(): void {
 }
 
 function playNext(): void {
-  if (clearing() || departing() || mode !== 'challenge') return;
+  if (acting() || mode !== 'challenge') return;
   const next = nextChallenge(challengeLevel);
   if (next === null || !isUnlocked(progress, next)) return;
   startChallenge(next);
 }
 
 function confirm(): void {
-  if (clearing() || departing() || countingDown()) return;
+  if (acting() || countingDown()) return;
   if (place === 'title') {
     openMenu();
     return;
@@ -911,6 +1191,7 @@ function confirm(): void {
     return;
   }
   if (mode === 'challenge') startChallenge(challengeLevel);
+  else if (mode === 'rise') startRise();
   else startClassic();
 }
 
@@ -925,10 +1206,13 @@ const input = attachInput(
       refresh();
     },
     rotate: () => {
-      game.rotate();
+      if (game.rotate()) sfx.play('rotate');
       refresh();
     },
-    soft: () => run(() => game.softDrop()),
+    soft: () => {
+      if (!reducedMotion && game.current?.id === PLANE) return;
+      run(() => game.softDrop());
+    },
     hard: () => run(() => game.hardDrop()),
     hold: () => {
       game.holdPiece();
@@ -937,8 +1221,9 @@ const input = attachInput(
     pause: () => togglePause(),
     confirm,
   },
-  () => (clearing() || departing() || countingDown() ? 'paused' : game.status),
+  () => (acting() || countingDown() ? 'paused' : game.status),
   touch,
+  well,
 );
 
 pauseButton.addEventListener('click', () => togglePause());
@@ -948,6 +1233,11 @@ homePlay.addEventListener('click', () => playFromHome());
 nextButton.addEventListener('click', () => playNext());
 tabClassic.addEventListener('click', () => setHomeMode('classic'));
 tabChallenge.addEventListener('click', () => setHomeMode('challenge'));
+tabRise.addEventListener('click', () => setHomeMode('rise'));
+muteHome.addEventListener('click', () => toggleMute());
+mutePlay.addEventListener('click', () => toggleMute());
+window.addEventListener('pointerdown', () => sfx.unlock());
+window.addEventListener('keydown', () => sfx.unlock());
 randomInput.checked = randomThemes;
 randomInput.addEventListener('change', () => {
   randomThemes = randomInput.checked;
@@ -960,12 +1250,50 @@ window.addEventListener('resize', () => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && game.status === 'running' && !clearing() && !departing() && !countingDown()) togglePause();
+  if (document.hidden && game.status === 'running' && !acting() && !countingDown()) togglePause();
 });
+
+function planeTouches(): boolean {
+  const piece = game.current;
+  if (!piece || piece.id !== PLANE) return false;
+  return collides(game.grid, { ...piece, y: piece.y + 1 });
+}
+
+function advancePlane(dt: number): void {
+  const soft = input.softHeld();
+  const stepDown = () => {
+    if (soft) run(() => game.softDrop());
+    else run(() => game.tick());
+  };
+  if (planeTouches()) {
+    stepDown();
+    game.planeGlide = 0;
+    return;
+  }
+  const fall = planeFallProgress(game.planeGlide, dt, Math.max(40, game.dropMs), soft);
+  if (fall.rows === 0) {
+    game.planeGlide = fall.offset;
+    return;
+  }
+  for (let step = 0; step < fall.rows; step += 1) {
+    if (game.current?.id !== PLANE || game.status !== 'running' || departing()) {
+      game.planeGlide = 0;
+      return;
+    }
+    stepDown();
+    if (game.current?.id !== PLANE || game.departure || planeTouches()) {
+      if (game.current?.id === PLANE && !game.departure && planeTouches()) stepDown();
+      game.planeGlide = 0;
+      return;
+    }
+    if (step === fall.rows - 1) game.planeGlide = fall.offset;
+  }
+}
 
 function frame(now: number): void {
   const dt = Math.min(100, now - lastFrame);
   lastFrame = now;
+  settleMagnet(now);
   settleClear(now);
   const planeLanded = settlePlane(now);
   let intro = false;
@@ -982,22 +1310,46 @@ function frame(now: number): void {
       hideCountdown();
     }
   }
-  if (mode === 'challenge' && challengeResult === null && game.status === 'running' && !clearing() && !departing() && !intro) {
+  if (mode === 'challenge' && challengeResult === null && game.status === 'running' && !acting() && !intro) {
     challengeElapsed = advanceClock(challengeElapsed, challengeDuration, clockDt, false);
     if (challengeVerdict(challengeElapsed, challengeDuration, false) === 'won') finishChallenge('won');
   }
+  if (game.status === 'running') game.tickSlow(dt);
+  if (mode === 'rise' && game.status === 'running' && !acting() && !intro) {
+    survivalMs += dt;
+    riseAcc += dt;
+    let guard = 0;
+    while (guard < 3 && game.status === 'running' && !acting()) {
+      const interval = riseInterval(survivalMs);
+      if (riseAcc < interval) break;
+      riseAcc -= interval;
+      guard += 1;
+      if (game.pushRise()) {
+        endIfOver();
+        break;
+      }
+    }
+  }
   if (mode === 'challenge' && (game.status === 'running' || game.status === 'paused' || challengeResult)) refresh();
-  if (game.status === 'running' && !clearing() && !departing() && !intro && !planeLanded) {
+  if (mode === 'rise' && (game.status === 'running' || game.status === 'paused')) refresh();
+  const smoothPlane = !reducedMotion && game.current?.id === PLANE;
+  if (game.status === 'running' && !acting() && !intro && !planeLanded && smoothPlane) {
+    advancePlane(dt);
+    input.sample(dt);
+  } else if (game.status === 'running' && !acting() && !intro && !planeLanded) {
+    if (game.current?.id !== PLANE) game.planeGlide = 0;
     if (input.softHeld()) gravityAcc = 0;
     else {
       gravityAcc += dt;
       const interval = Math.max(40, game.dropMs);
-      while (gravityAcc >= interval && game.status === 'running' && !clearing() && !departing()) {
+      while (gravityAcc >= interval && game.status === 'running' && !acting()) {
         gravityAcc -= interval;
         run(() => game.tick());
       }
     }
     input.sample(dt);
+  } else if (game.current?.id !== PLANE) {
+    game.planeGlide = 0;
   }
   if (flash > 0) flash = Math.max(0, flash - dt / 240);
   if (!home.hidden) paintPreviews();
@@ -1005,6 +1357,7 @@ function frame(now: number): void {
   shotAnims = shotAnims.filter(
     (shot) => !planeShotPose(now - shot.started, shot.fromY, shot.toY, reducedMotion).done,
   );
+  if (crashAnim && planeCrashPose(now - crashAnim.started, reducedMotion).done) crashAnim = null;
   requestAnimationFrame(frame);
 }
 
@@ -1012,6 +1365,7 @@ titlePlay.addEventListener('click', () => openMenu());
 backTitle.addEventListener('click', () => showTitle());
 renderTitleLogo(titleLogo);
 renderTitleFall(titleFall);
+renderMute();
 refresh();
 titlePlay.focus();
 requestAnimationFrame(frame);

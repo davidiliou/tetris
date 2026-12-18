@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta
       name="description"
-      content="Tetris jouable dans le navigateur : sept pièces, générateur 7-bag, réserve, pièce fantôme, bombe, avion et meilleur score."
+      content="Tetris jouable dans le navigateur : sept pièces, générateur 7-bag, réserve, pièce fantôme, bombe, avion, sablier, aimant et mode montée."
     />
     <meta name="theme-color" content="#07060f" />
     <title>Tetris</title>
@@ -51,6 +51,7 @@
         <div class="mode-tabs" role="tablist" aria-label="Mode de jeu">
           <button type="button" id="tab-classic" class="mode-tab" role="tab" aria-selected="true">Classique</button>
           <button type="button" id="tab-challenge" class="mode-tab" role="tab" aria-selected="false">Défi</button>
+          <button type="button" id="tab-rise" class="mode-tab" role="tab" aria-selected="false">Montée</button>
         </div>
         <div id="difficulty-block" class="difficulty-block">
           <h2>Difficulté</h2>
@@ -58,6 +59,9 @@
         </div>
         <div id="level-grid" class="level-grid" role="list" aria-label="Niveaux du défi" hidden></div>
         <p id="challenge-help" class="challenge-help" hidden>Un niveau réussi débloque le suivant. La vitesse ne change pas pendant le défi.</p>
+        <p id="rise-help" class="challenge-help" hidden>
+          Toutes les quelques secondes, une rangée trouée pousse depuis le bas. Un bloc qui sort par le haut termine la partie.
+        </p>
         <div class="theme-grid" id="theme-grid" role="radiogroup" aria-label="Thème des blocs"></div>
         <label class="random-toggle">
           <input id="random-theme" type="checkbox" />
@@ -76,13 +80,18 @@
             <li><kbd>Espace</kbd> chute</li>
             <li><kbd>C</kbd> réserve</li>
             <li>Bombe toutes les 10 lignes</li>
-            <li>Avion toutes les 15 lignes</li>
+            <li>Sablier toutes les 12 lignes : chute deux fois plus lente pendant 10 s</li>
+            <li>Avion toutes les 15 lignes, un tir à chaque rangée</li>
+            <li>Aimant toutes les 18 lignes : les blocs tombent et bouchent les trous</li>
+            <li>Combo si les effacements s’enchaînent</li>
+            <li>Sur la grille : glisser pour déplacer, tapoter pour tourner</li>
             <li><kbd>P</kbd> pause</li>
           </ul>
           <p class="home-touch">Sur mobile, les mêmes actions sont sous la grille.</p>
         </div>
       </div>
       <div class="home-play">
+        <button type="button" id="mute-home" class="mute-button" aria-pressed="false" aria-label="Couper le son">🔊</button>
         <button id="home-play" class="primary" type="button">Jouer</button>
       </div>
     </section>
@@ -103,9 +112,12 @@
             <p class="brand-tag" id="brand-tag">Grille 10×20</p>
           </div>
         </div>
-        <div class="best-pill" id="best-pill">
+        <div class="top-actions">
+          <button type="button" id="mute-play" class="mute-button" aria-pressed="false" aria-label="Couper le son">🔊</button>
+          <div class="best-pill" id="best-pill">
           <span id="best-label">Meilleur score</span>
           <strong id="best">0</strong>
+          </div>
         </div>
       </header>
 
@@ -137,6 +149,8 @@
             </div>
           </div>
           <div class="level-track" aria-hidden="true"><span id="level-bar"></span></div>
+          <p id="combo-readout" class="fx-readout combo-readout" hidden></p>
+          <p id="slow-readout" class="fx-readout slow-readout" hidden></p>
           <ul class="help">
             <li><kbd>←</kbd><kbd>→</kbd> Déplacer</li>
             <li><kbd>↑</kbd> Tourner</li>
@@ -155,6 +169,9 @@
               <p id="countdown-label" class="countdown-label"></p>
             </div>
             <div id="banner" class="banner" aria-hidden="true"></div>
+            <div id="rise-meter" class="rise-meter" hidden>
+              <span id="rise-meter-bar"></span>
+            </div>
           </div>
         </div>
 

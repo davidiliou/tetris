@@ -47,7 +47,7 @@ describe('arrivée de l’avion', () => {
     expect(cellsOf({ id: PLANE, rotation: 2, x: 3, y: 4 })).toEqual(flat);
     expect(planeNoseColumn({ x: 3 })).toBe(4);
     expect(PLANE_EVERY).toBe(15);
-    expect(PLANE_SHOT_EVERY).toBe(2);
+    expect(PLANE_SHOT_EVERY).toBe(1);
 
     const bag = new SevenBag(mulberry32(3));
     const pulled = Array.from({ length: 28 }, () => bag.pull());
@@ -95,7 +95,7 @@ describe('arrivée de l’avion', () => {
 });
 
 describe('tir de l’avion', () => {
-  it('tire toutes les 2 cases et ne retire que la première case de la colonne', () => {
+  it('tire à chaque case et ne retire que la première case de la colonne', () => {
     const game = fresh();
     game.current = { id: PLANE, rotation: 0, x: 3, y: 0 };
     game.grid[8]![4] = 'Z';
@@ -105,13 +105,8 @@ describe('tir de l’avion', () => {
 
     expect(game.tick().locked).toBe(false);
     expect(game.current?.y).toBe(1);
-    expect(game.firedShots).toEqual([]);
-    expect(game.grid[8]![4]).toBe('Z');
-
-    game.tick();
-    expect(game.current?.y).toBe(2);
     expect(game.firedShots).toEqual([
-      { x: 4, fromY: 2, toY: 8, hitId: 'Z', bomb: false, points: PLANE_CELL_POINTS },
+      { x: 4, fromY: 1, toY: 8, hitId: 'Z', bomb: false, points: PLANE_CELL_POINTS },
     ]);
     expect(game.grid[8]![4]).toBeNull();
     expect(game.grid[9]![4]).toBe('S');
@@ -120,14 +115,11 @@ describe('tir de l’avion', () => {
     expect(game.score).toBe(PLANE_CELL_POINTS);
 
     game.tick();
-    expect(game.current?.y).toBe(3);
-    expect(game.firedShots).toEqual([]);
-    expect(game.grid[9]![4]).toBe('S');
-
-    game.tick();
-    expect(game.firedShots[0]).toMatchObject({ x: 4, fromY: 4, toY: 9, hitId: 'S', bomb: false });
+    expect(game.current?.y).toBe(2);
+    expect(game.firedShots[0]).toMatchObject({ x: 4, fromY: 2, toY: 9, hitId: 'S', bomb: false });
     expect(game.grid[9]![4]).toBeNull();
     expect(game.grid[8]![3]).toBe('J');
+    expect(game.grid[8]![5]).toBe('L');
     expect(game.score).toBe(PLANE_CELL_POINTS * 2);
   });
 
@@ -165,7 +157,6 @@ describe('tir de l’avion', () => {
     game.grid[10]![8] = BOMB;
     game.grid[15]![0] = 'I';
 
-    game.tick();
     game.tick();
 
     expect(game.firedShots[0]).toMatchObject({ x: 4, toY: 10, hitId: BOMB, bomb: true });
@@ -213,23 +204,43 @@ describe('tir de l’avion', () => {
 });
 
 describe('fin de vol', () => {
-  it('disparaît sans laisser de bloc, puis laisse venir la pièce suivante', () => {
+  it('explose en 3×1 sous l’avion, sans toucher les cases voisines', () => {
     const game = fresh();
-    game.current = { id: PLANE, rotation: 0, x: 3, y: 18 };
-    for (let x = 0; x < COLS; x += 1) game.grid[19]![x] = 'J';
+    game.current = { id: PLANE, rotation: 0, x: 3, y: 16 };
+    for (let x = 0; x < COLS; x += 1) game.grid[17]![x] = 'J';
+    for (let x = 3; x <= 5; x += 1) {
+      game.grid[15]![x] = 'S';
+      game.grid[18]![x] = 'T';
+    }
+    game.grid[16]![0] = 'O';
+    game.grid[16]![9] = 'L';
+
     const step = game.tick();
-    expect(step).toEqual({ cleared: 0, locked: true, departed: true });
+    expect(step).toEqual({ cleared: 0, locked: true, departed: true, exploded: true });
     expect(game.current).toBeNull();
-    expect(game.departure).toEqual({ x: 3, y: 18 });
+    expect(game.departure).toEqual({ x: 3, y: 16 });
     expect(containsPlane(game)).toBe(false);
-    expect(game.grid[18]!.every((cell) => cell === null)).toBe(true);
-    expect(game.grid[19]!.every((cell) => cell === 'J')).toBe(true);
+    expect(game.crash?.cells).toEqual([
+      { x: 3, y: 17 },
+      { x: 4, y: 17 },
+      { x: 5, y: 17 },
+    ]);
+    for (let x = 3; x <= 5; x += 1) expect(game.grid[17]![x]).toBeNull();
+    for (const x of [0, 1, 2, 6, 7, 8, 9]) expect(game.grid[17]![x]).toBe('J');
+    for (let x = 3; x <= 5; x += 1) {
+      expect(game.grid[15]![x]).toBe('S');
+      expect(game.grid[18]![x]).toBe('T');
+    }
+    expect(game.grid[16]![0]).toBe('O');
+    expect(game.grid[16]![9]).toBe('L');
+    expect(game.score).toBe(3 * PLANE_CELL_POINTS);
+    expect(game.combo).toBe(0);
 
     game.resumeAfterPlane();
     expect(game.departure).toBeNull();
     expect(game.current?.id).not.toBe(PLANE);
-    expect(containsPlane(game)).toBe(false);
-    expect(game.grid[19]!.every((cell) => cell === 'J')).toBe(true);
+    expect(game.grid[17]![4]).toBeNull();
+    expect(game.grid[18]![4]).toBe('T');
   });
 
   it('traverse une grille vide et n’y dépose rien', () => {
@@ -246,7 +257,6 @@ describe('fin de vol', () => {
     game.current = { id: PLANE, rotation: 0, x: 1, y: 0 };
     const next = game.upcoming[0]!;
     game.tick();
-    game.tick();
     expect(game.firedShots).toHaveLength(1);
     expect(game.holdPiece()).toBe(true);
     expect(game.hold).toBe(PLANE);
@@ -257,8 +267,7 @@ describe('fin de vol', () => {
     expect(game.holdPiece()).toBe(true);
     expect(game.current).toMatchObject({ id: PLANE, x: PLANE_SPAWN_X, y: 0, rotation: 0 });
     game.tick();
-    expect(game.firedShots).toEqual([]);
-    game.tick();
+    expect(game.current?.y).toBe(1);
     expect(game.firedShots).toHaveLength(1);
     expect(containsPlane(game)).toBe(false);
   });
