@@ -1355,43 +1355,41 @@ function paintFlight(
 
   if (flight.crash && flight.crash.cells.length > 0) {
     const crashPose = planeCrashPose(flight.crash.elapsed, flight.reduced);
-    if (!crashPose.done) paintCrashBand(ctx, flight.crash.cells, cell, crashPose);
+    if (!crashPose.done) paintCrashCell(ctx, flight.crash.cells, cell, crashPose);
   }
 }
 
-function paintCrashBand(
+function paintCrashCell(
   ctx: CanvasRenderingContext2D,
   cells: Array<{ x: number; y: number }>,
   cell: number,
   pose: { flash: number; spark: number },
 ): void {
-  const minX = Math.min(...cells.map((block) => block.x));
-  const maxX = Math.max(...cells.map((block) => block.x));
-  const y = cells[0]?.y ?? 0;
-  const x0 = minX * cell;
-  const y0 = y * cell;
-  const w = (maxX - minX + 1) * cell;
-  const alpha = Math.max(pose.flash, pose.spark * 0.85);
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  const grad = ctx.createLinearGradient(x0, y0, x0 + w, y0);
-  grad.addColorStop(0, 'rgba(255, 70, 30, 0)');
-  grad.addColorStop(0.18, 'rgba(255, 236, 180, 0.95)');
-  grad.addColorStop(0.5, 'rgba(255, 110, 30, 0.9)');
-  grad.addColorStop(0.82, 'rgba(255, 236, 180, 0.95)');
-  grad.addColorStop(1, 'rgba(255, 70, 30, 0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(x0, y0 + cell * 0.18, w, cell * 0.64);
-  for (let i = 0; i < 9; i += 1) {
-    const u = (i + 0.5) / 9;
-    const px = x0 + u * w;
-    const py = y0 + cell * 0.5 + Math.sin(i * 2.1) * cell * 0.22 * pose.spark;
-    ctx.fillStyle = i % 2 === 0 ? '#fff7d6' : '#ff9f43';
-    ctx.beginPath();
-    ctx.arc(px, py, Math.max(1.4, cell * 0.07), 0, Math.PI * 2);
-    ctx.fill();
+  for (const block of cells) {
+    const x0 = block.x * cell;
+    const y0 = block.y * cell;
+    const cx = x0 + cell * 0.5;
+    const cy = y0 + cell * 0.5;
+    ctx.save();
+    ctx.globalAlpha = Math.max(pose.flash, pose.spark * 0.9);
+    ctx.fillStyle = '#fff4c8';
+    ctx.fillRect(x0 + cell * 0.14, y0 + cell * 0.14, cell * 0.72, cell * 0.72);
+    const glow = ctx.createRadialGradient(cx, cy, cell * 0.04, cx, cy, cell * 0.7);
+    glow.addColorStop(0, 'rgba(255, 250, 230, 0.95)');
+    glow.addColorStop(0.45, 'rgba(255, 140, 40, 0.75)');
+    glow.addColorStop(1, 'rgba(255, 70, 20, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(x0, y0, cell, cell);
+    for (let i = 0; i < 8; i += 1) {
+      const angle = (i / 8) * Math.PI * 2 + pose.spark;
+      const dist = cell * (0.12 + pose.spark * 0.34);
+      ctx.fillStyle = i % 2 === 0 ? '#fff7d6' : '#ff9f43';
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(angle) * dist, cy + Math.sin(angle) * dist, Math.max(1.4, cell * 0.07), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
-  ctx.restore();
 }
 
 function pieceCells(id: PieceId): Point[] {

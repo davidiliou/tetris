@@ -65,8 +65,8 @@ describe('glissement de l’avion', () => {
   });
 });
 
-describe('explosion 3×1 et bombes prises dedans', () => {
-  it('ne fait pas un carré 3×3 et enchaîne seulement les bombes de la zone', () => {
+describe('explosion 1×1 et bombe sous le nez', () => {
+  it('fait exploser la bombe du nez en 5×5, sans amorcer celles des ailes', () => {
     const grid = emptyGrid();
     grid[17]![3] = BOMB;
     grid[17]![4] = BOMB;
@@ -74,25 +74,21 @@ describe('explosion 3×1 et bombes prises dedans', () => {
     grid[17]![2] = 'T';
     grid[17]![6] = BOMB;
     grid[17]![0] = 'I';
+    grid[15]![1] = 'S';
     grid[15]![8] = 'Z';
     grid[17]![8] = 'L';
     grid[16]![3] = 'S';
     grid[18]![4] = 'O';
 
     const crash = explodePlaneFootprint(grid, 3, 17);
-    expect(crash.cells).toEqual([
-      { x: 3, y: 17 },
-      { x: 4, y: 17 },
-      { x: 5, y: 17 },
-    ]);
-    expect(crash.blasts).toEqual([
-      { x: 3, y: 17 },
-      { x: 4, y: 17 },
-    ]);
-    expect(crash.grid[17]![3]).toBeNull();
+    expect(crash.cells).toEqual([{ x: 4, y: 17 }]);
+    expect(crash.blasts).toEqual([{ x: 4, y: 17 }]);
+    expect(crash.footprint).toEqual([]);
     expect(crash.grid[17]![4]).toBeNull();
+    expect(crash.grid[17]![3]).toBeNull();
     expect(crash.grid[17]![5]).toBeNull();
     expect(crash.grid[17]![0]).toBe('I');
+    expect(crash.grid[15]![1]).toBe('S');
     expect(crash.grid[15]![8]).toBe('Z');
     expect(crash.grid[17]![8]).toBe('L');
     expect(crash.grid[17]![6]).toBeNull();

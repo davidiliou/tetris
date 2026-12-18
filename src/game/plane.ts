@@ -7,7 +7,7 @@ export const PLANE_EVERY = 15;
 export const PLANE_SHOT_EVERY = 1;
 /** Descente rapide : une rangée en 45 ms, glissée au lieu d’être sautée. */
 export const PLANE_SOFT_INTERVAL_MS = 45;
-/** Éclair de l’explosion 3×1 au contact d’un bloc. */
+/** Éclair de l’explosion 1×1 au contact d’un bloc. */
 export const PLANE_CRASH_MS = 420;
 /** Points par case détruite par un tir, encore multipliés par le niveau. */
 export const PLANE_CELL_POINTS = 5;
@@ -145,7 +145,7 @@ export function planeExitPose(
 
 export interface PlaneFootprint {
   grid: Grid;
-  /** Les trois cases de la zone, y compris celles déjà vides. */
+  /** La case unique touchée, celle qui s’embrase. */
   cells: Array<{ x: number; y: number }>;
   /** Cases ordinaires retirées dans cette zone, avant l’explosion des bombes. */
   footprint: Array<{ x: number; y: number }>;
@@ -156,27 +156,31 @@ export interface PlaneFootprint {
 }
 
 /**
- * Explosion 3×1 : la rangée d’impact, sur les trois colonnes de l’avion.
- * Une bombe dans ces trois cases explose en 5×5, sans enchaîner une autre bombe.
+ * Explosion 1×1 sur la rangée d’impact.
+ * Le nez (`left + 1`) passe en premier s’il est occupé, sinon l’aile gauche, sinon l’aile droite.
+ * Une bombe sur cette case explose en 5×5, sans enchaîner une autre bombe.
  */
 export function explodePlaneFootprint(grid: Grid, left: number, impactY: number): PlaneFootprint {
   const empty: PlaneFootprint = { grid, cells: [], footprint: [], blasts: [], blastCells: 0 };
   if (impactY < 0 || impactY >= ROWS) return empty;
+  let chosen: number | null = null;
+  for (const x of [left + 1, left, left + 2]) {
+    if (x < 0 || x >= COLS) continue;
+    if (grid[impactY]?.[x]) {
+      chosen = x;
+      break;
+    }
+  }
+  if (chosen === null) return empty;
   const next = grid.map((row) => row.slice());
-  const cells: Array<{ x: number; y: number }> = [];
+  const cells = [{ x: chosen, y: impactY }];
   const footprint: Array<{ x: number; y: number }> = [];
   const blasts: Array<{ x: number; y: number }> = [];
-  for (let dx = 0; dx < 3; dx += 1) {
-    const x = left + dx;
-    if (x < 0 || x >= COLS) continue;
-    cells.push({ x, y: impactY });
-    const id = next[impactY]?.[x];
-    if (!id) continue;
-    if (id === BOMB) blasts.push({ x, y: impactY });
-    else {
-      next[impactY]![x] = null;
-      footprint.push({ x, y: impactY });
-    }
+  const id = next[impactY]?.[chosen];
+  if (id === BOMB) blasts.push({ x: chosen, y: impactY });
+  else if (id) {
+    next[impactY]![chosen] = null;
+    footprint.push({ x: chosen, y: impactY });
   }
   let current = next;
   let blastCells = 0;

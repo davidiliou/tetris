@@ -44,7 +44,7 @@ export interface StepResult {
   locked: boolean;
   /** L’avion a quitté la grille sans y laisser de bloc. */
   departed?: boolean;
-  /** L’avion a explosé sur les trois cases juste en dessous. */
+  /** L’avion a explosé sur la case juste sous son nez, ou sous une aile. */
   exploded?: boolean;
   /** Le sablier vient de ralentir la chute. */
   hourglass?: boolean;

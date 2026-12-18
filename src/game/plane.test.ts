@@ -204,7 +204,7 @@ describe('tir de l’avion', () => {
 });
 
 describe('fin de vol', () => {
-  it('explose en 3×1 sous l’avion, sans toucher les cases voisines', () => {
+  it('explose en 1×1 sous le nez, sans toucher les ailes', () => {
     const game = fresh();
     game.current = { id: PLANE, rotation: 0, x: 3, y: 16 };
     for (let x = 0; x < COLS; x += 1) game.grid[17]![x] = 'J';
@@ -220,12 +220,10 @@ describe('fin de vol', () => {
     expect(game.current).toBeNull();
     expect(game.departure).toEqual({ x: 3, y: 16 });
     expect(containsPlane(game)).toBe(false);
-    expect(game.crash?.cells).toEqual([
-      { x: 3, y: 17 },
-      { x: 4, y: 17 },
-      { x: 5, y: 17 },
-    ]);
-    for (let x = 3; x <= 5; x += 1) expect(game.grid[17]![x]).toBeNull();
+    expect(game.crash?.cells).toEqual([{ x: 4, y: 17 }]);
+    expect(game.grid[17]![4]).toBeNull();
+    expect(game.grid[17]![3]).toBe('J');
+    expect(game.grid[17]![5]).toBe('J');
     for (const x of [0, 1, 2, 6, 7, 8, 9]) expect(game.grid[17]![x]).toBe('J');
     for (let x = 3; x <= 5; x += 1) {
       expect(game.grid[15]![x]).toBe('S');
@@ -233,14 +231,38 @@ describe('fin de vol', () => {
     }
     expect(game.grid[16]![0]).toBe('O');
     expect(game.grid[16]![9]).toBe('L');
-    expect(game.score).toBe(3 * PLANE_CELL_POINTS);
+    expect(game.score).toBe(PLANE_CELL_POINTS);
     expect(game.combo).toBe(0);
 
     game.resumeAfterPlane();
     expect(game.departure).toBeNull();
     expect(game.current?.id).not.toBe(PLANE);
     expect(game.grid[17]![4]).toBeNull();
+    expect(game.grid[17]![3]).toBe('J');
     expect(game.grid[18]![4]).toBe('T');
+  });
+
+  it('prend l’aile gauche si le nez est vide, sinon l’aile droite', () => {
+    const left = fresh();
+    left.current = { id: PLANE, rotation: 0, x: 3, y: 16 };
+    left.grid[17]![3] = 'J';
+    left.grid[17]![5] = 'L';
+    expect(left.tick().exploded).toBe(true);
+    expect(left.crash?.cells).toEqual([{ x: 3, y: 17 }]);
+    expect(left.grid[17]![3]).toBeNull();
+    expect(left.grid[17]![4]).toBeNull();
+    expect(left.grid[17]![5]).toBe('L');
+    expect(left.score).toBe(PLANE_CELL_POINTS);
+
+    const right = fresh();
+    right.current = { id: PLANE, rotation: 0, x: 3, y: 16 };
+    right.grid[17]![5] = 'T';
+    expect(right.tick().exploded).toBe(true);
+    expect(right.crash?.cells).toEqual([{ x: 5, y: 17 }]);
+    expect(right.grid[17]![5]).toBeNull();
+    expect(right.grid[17]![3]).toBeNull();
+    expect(right.grid[17]![4]).toBeNull();
+    expect(right.score).toBe(PLANE_CELL_POINTS);
   });
 
   it('traverse une grille vide et n’y dépose rien', () => {
